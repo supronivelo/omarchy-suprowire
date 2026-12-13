@@ -4,19 +4,28 @@ import hashlib
 import json
 import os
 import re
+import select
 import shutil
 import signal
 import sqlite3
 import stat
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
+import preferences
+
 MAX_JSON = 1024 * 1024
 MAX_ROWS = 512
+DIRECTORY_WORKERS = 4
+DIRECTORY_PROFILES = 64
+DIRECTORY_SECONDS = 6
+CONTACT_SECONDS = 3
 NAME = r"[a-z][a-z0-9_-]{0,31}"
 ADDRESS = re.compile(rf"{NAME}/(?:(?!default/){NAME}/)?{NAME}")
 STATES = {
@@ -50,20 +59,38 @@ def binary():
 
 
 def client(*args, body=b"", timeout=12):
-    """Keep private text off argv. Bound both the pipe and the process lifetime."""
+    """Budget each child independently, including pipe I/O in directory workers."""
+    deadline = time.monotonic() + timeout
     with subprocess.Popen(
         [binary(), *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     ) as proc:
-        signal.alarm(timeout)
         try:
-            proc.stdin.write(body)
-            proc.stdin.close()
-            data = proc.stdout.read(MAX_JSON + 1)
-            require(len(data) <= MAX_JSON)
-            require(proc.wait() == 0)
+            data = bytearray()
+            if not body:
+                proc.stdin.close()
+            while True:
+                left = deadline - time.monotonic()
+                require(left > 0, "timeout")
+                readable, writable, _ = select.select(
+                    [proc.stdout], [proc.stdin] if body else [], [], left,
+                )
+                if writable:
+                    # A write of at most PIPE_BUF cannot block after select().
+                    sent = os.write(proc.stdin.fileno(), body[:select.PIPE_BUF])
+                    body = body[sent:]
+                    if not body:
+                        proc.stdin.close()
+                if readable:
+                    chunk = os.read(proc.stdout.fileno(), 65536)
+                    if not chunk:
+                        break
+                    data.extend(chunk)
+                    require(len(data) <= MAX_JSON)
+            require(not body and proc.wait(timeout=max(0, deadline - time.monotonic())) == 0)
+        except subprocess.TimeoutExpired:
+            raise WireError("timeout") from None
         finally:
-            signal.alarm(0)
             if proc.poll() is None:
                 proc.kill()
     result = json.loads(data)
@@ -139,10 +166,10 @@ def binding(row):
     return dict(row, pin=pin)
 
 
-def status():
+def snapshot():
     binary()
     if not database().exists():
-        return dict(agents=[], unavailable=0)
+        return dict(agents=[], unavailable=0), {}
     overview = client("status")
     rows = overview.get("bindings")
     unavailable = overview.get("unavailable_accounts", 0)
@@ -169,7 +196,11 @@ def status():
                         and state not in {"disabled", "off", "replies_only"})
         agents.append(dict(agent=agent, client=host, state=state, route=route, project=project,
                            local=local, sender=eligible, pin=main["pin"] if eligible else ""))
-    return dict(agents=agents, unavailable=unavailable)
+    return dict(agents=agents, unavailable=unavailable), mains
+
+
+def status():
+    return snapshot()[0]
 
 
 def sender(reference):
@@ -180,8 +211,8 @@ def sender(reference):
     return main
 
 
-def contacts(main):
-    identity = client("--profile", main["profile"], "contacts")
+def contacts(main, *, timeout=12):
+    identity = client("--profile", main["profile"], "contacts", timeout=timeout)
     for field in ("agent", "namespace", "agent_id", "namespace_id"):
         require(type(identity.get(field)) is type(main[field]) and identity[field] == main[field], "sender")
     rows = identity.get("contacts")
@@ -192,6 +223,48 @@ def contacts(main):
         target = row.get("agent")
         require(address(target) and namespace(target) == main["namespace"] and target != main["agent"])
         result.append(target)
+    return result
+
+
+def directory():
+    """Only opened panels need the contacts reachable from each local sender."""
+    summary, mains = snapshot()
+    senders = [mains[row["agent"]] for row in summary["agents"] if row["sender"]]
+    routes = {}
+    partial = bool(summary["unavailable"] or None in mains.values()
+                   or len(senders) > DIRECTORY_PROFILES)
+    result = dict(**summary, routes=routes, partial=False)
+    # Leave room for the envelope, sender preferences and trailing newline.
+    remaining = MAX_JSON - len(json.dumps(result, separators=(",", ":"))) - 65536
+    deadline = time.monotonic() + DIRECTORY_SECONDS
+
+    def lookup(main):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        try:
+            return contacts(main, timeout=min(left, CONTACT_SECONDS))
+        except (WireError, OSError, ValueError, TypeError, RecursionError):
+            return None
+
+    # Keep whole route lists. A verified empty list is different from a failed lookup.
+    batch = senders[:DIRECTORY_PROFILES]
+    with ThreadPoolExecutor(max_workers=DIRECTORY_WORKERS) as pool:
+        for main, targets in zip(batch, pool.map(lookup, batch)):
+            if targets is None:
+                partial = True
+                continue
+            ref = main["agent"] + "@" + main["pin"]
+            size = len(json.dumps({ref: targets}, separators=(",", ":"))) - 2 + bool(routes)
+            if size > remaining:
+                partial = True
+                continue
+            remaining -= size
+            routes[ref] = targets
+    result["partial"] = partial
+    result["remembered"] = {
+        namespace(ref): ref for ref in routes if preferences.matches(namespace(ref), ref)
+    }
     return result
 
 
@@ -222,6 +295,7 @@ def send(reference, target, key, screenshot=None):
         message = result.get("message")
         require(isinstance(message, dict) and uuid(message.get("id")))
         require(message.get("sender") == main["agent"] and message.get("recipient") == target)
+        preferences.remember(main["namespace"], main["agent"] + "@" + main["pin"])
         return dict(id=message["id"])
     except (WireError, OSError, ValueError, RecursionError):
         # A failed receipt is not evidence that the server discarded the message.
@@ -246,6 +320,8 @@ def run(args):
     match args:
         case ["status"]:
             return status()
+        case ["directory"]:
+            return directory()
         case ["contacts", reference]:
             return dict(contacts=contacts(sender(reference)))
         case ["send", ref, target, key, *files] if len(files) <= 1:
@@ -257,6 +333,8 @@ def run(args):
 
 if __name__ == "__main__":
     signal.signal(signal.SIGALRM, expired)
+    # Unwind child process context managers when Quickshell stops this request.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     try:
         response = dict(ok=True, **run(sys.argv[1:]))
     except WireError as exc:

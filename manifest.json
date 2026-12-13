@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "supronivelo.suprowire",
   "name": "SuproWire",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "author": "Supro Nivelo",
   "license": "Apache-2.0",
-  "description": "Check your Codex and Claude Code connections and send text or a screen region to an agent from the bar.",
+  "description": "Browse Codex and Claude Code agents by namespace and send text or a screen region from a matching chat.",
   "kinds": [
     "bar-widget"
   ],

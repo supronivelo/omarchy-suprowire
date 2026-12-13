@@ -19,16 +19,18 @@ Ui.BarWidget {
   property bool opened: false
   property bool composing: false
   property bool snipping: false
-  property bool openPicker: false
+  property string pairing: ""
+  readonly property bool overview: !composing && !pairing
+  readonly property bool loading: statusJob.running && opened && overview
+  property int session: 0
   property bool loaded: false
   property bool unavailable: false
   property string problem: ""
-  property string contactsError: ""
   property string sender: ""
   property string recipient: ""
   property var agents: []
-  property var contacts: []
-  property string loadedFor: ""
+  property var routes: ({})
+  property var remembered: ({})
   property string receipt: ""
   property string lastTarget: ""
   property string lastId: ""
@@ -42,10 +44,10 @@ Ui.BarWidget {
   readonly property bool lightPanel: Util.luminance(Commons.Color.popups.background) > 0.3
   readonly property color wireBlue: lightPanel ? "#265cfa" : "#709bff"
   readonly property color wireMint: lightPanel ? "#00765f" : "#5deec6"
-  readonly property var senders: agents.filter(function(a) { return Model.senderKey(a) !== "" })
-  readonly property var senderRow: Model.find(senders, sender)
-  readonly property string senderRef: Model.senderKey(senderRow)
-  readonly property var choices: loadedFor && loadedFor === senderRef ? Model.destinations(agents, contacts, sender) : []
+  readonly property var book: Model.directory(agents, routes)
+  readonly property var choices: book.choices
+  readonly property var sources: book.entries[recipient] ? book.entries[recipient].sources : []
+  readonly property string senderRef: sources.indexOf(sender) >= 0 ? Model.senderKey(Model.find(agents, sender)) : ""
   readonly property int online: agents.filter(Model.connected).length
   readonly property string ratio: I18n.formatNumber(online) + "/" + I18n.formatNumber(agents.length)
   readonly property int period: Math.max(0, Math.min(3600, Number(setting("refreshSeconds", 60)) || 0))
@@ -55,77 +57,80 @@ Ui.BarWidget {
     && choices.indexOf(recipient) >= 0 && (editor.message.trim().length > 0 || editor.token !== "")
     && editor.message.length <= 16000
   readonly property var recipientRow: Model.find(agents, recipient)
-  readonly property var listing: {
-    const list = agents.slice()
-    for (const address of choices)
-      if (!Model.find(agents, address)) list.push({agent:address, team:true})
-    return list
-  }
 
   function open() {
     if (locked || opened) return
+    session++
     opened = true
-    if (!composing) refresh()
-    loadContacts()
+    if (!composing) {
+      directory.reset()
+      refresh()
+    }
   }
 
   function close() {
     opened = false
+    pairing = ""
     if (!sendJob.running) clearDraft()
+    routes = ({})
+    remembered = ({})
+    directory.reset()
   }
 
   function toggle() { if (opened) close(); else open() }
 
+  // The keyboard shortcut and right click land in the same recipient search.
   function compose() {
     open()
-    if (opened && !composing && !sendJob.running) begin("")
+    if (opened && overview) directory.focusSearch()
   }
 
   function begin(target) {
-    if (busy) return
-    if (target && choices.indexOf(target) < 0) return
+    if (busy || !opened || choices.indexOf(target) < 0) return
     recipient = target
+    const ns = Model.namespaceOf(target)
+    sender = Model.suggest(agents, sources, remembered[ns], setting("defaultSender", ""))
+    editor.errorCode = ""
     composing = true
-    openPicker = !target && !choices.length
     Qt.callLater(function() {
       if (root.opened && root.composing) editor.focusEditor()
     })
   }
 
+  function chooseSender(address) {
+    if (busy || sources.indexOf(address) < 0) return
+    sender = address
+    editor.errorCode = ""
+  }
+
+  function showPairing(ns) {
+    if (busy || !overview || !/^[a-z][a-z0-9_-]{0,31}$/.test(ns)) return
+    pairing = ns
+    viewport.contentY = 0
+    Qt.callLater(function() { if (root.pairing) setup.focusItem.forceActiveFocus() })
+  }
+
   function clearDraft() {
-    openPicker = false
     composing = false
     recipient = ""
+    sender = ""
     editor.clear()
-    chooser.close()
   }
 
   function back() {
-    if (sendJob.running) return
-    if (!composing) { close(); return }
-    clearDraft()
-    focusBox.forceActiveFocus()
+    if (busy) return
+    if (overview) { close(); return }
+    if (pairing) pairing = ""
+    else clearDraft()
+    directory.focusSearch()
     refresh()
   }
 
   function refresh() {
-    if (!locked && !composing && !statusJob.running) statusJob.start(["status"])
-  }
-
-  function loadContacts() {
-    if (!opened || !senderRef || contactJob.running || senderRef === loadedFor) return
-    contactsError = ""
-    contactJob.forSender = senderRef
-    contactJob.start(["contacts", senderRef])
-  }
-
-  function chooseSender(address) {
-    if (busy || address === sender || !Model.find(senders, address)) return
-    recipient = ""
-    sender = address
-    loadedFor = ""
-    contacts = []
-    loadContacts()
+    if (locked || !overview || statusJob.running) return
+    statusJob.session = session
+    statusJob.full = opened
+    statusJob.start([opened ? "directory" : "status"])
   }
 
   function send() {
@@ -164,9 +169,8 @@ Ui.BarWidget {
 
   Component.onCompleted: Qt.callLater(function(){ if (root.period > 0) root.refresh() })
   onLockedChanged: if (locked) close()
-  onOpenedChanged: if (!opened) { loadedFor = ""; contacts = []; contactsError = "" }
   Timer {
-    running: root.period > 0 && !root.locked && !root.composing
+    running: root.period > 0 && !root.locked && root.overview
     repeat: true
     interval: Math.max(15, root.period) * 1000
     onTriggered: root.refresh()
@@ -190,39 +194,22 @@ Ui.BarWidget {
 
   Request {
     id: statusJob
+    property int session
+    property bool full
     onResult: function(data) {
-      // Do not change the sender underneath a draft, even if a refresh finishes late.
-      if (root.composing && root.loaded && root.senderRef) return
+      // A late background poll cannot replace the directory, or change a draft.
+      if (!root.overview || root.locked) return
+      if (root.opened && (!full || session !== root.session)) {
+        Qt.callLater(root.refresh)
+        return
+      }
       root.loaded = true
-      root.problem = data.ok ? "" : data.error
-      root.unavailable = data.unavailable > 0
+      root.problem = data.ok ? "" : (data.error || "failed")
+      root.unavailable = data.unavailable > 0 || (root.opened && !!data.partial)
       root.agents = data.ok && Array.isArray(data.agents)
         ? data.agents.filter(function(row){return row && Model.address(row.agent)}) : []
-      if (!root.senderRow) {
-        const preferred = Model.find(root.senders, root.setting("defaultSender", ""))
-        const first = preferred || root.senders.find(Model.ready) || root.senders[0]
-        root.sender = first ? first.agent : ""
-      }
-      root.loadedFor = ""
-      root.loadContacts()
-    }
-  }
-
-  Request {
-    id: contactJob
-    property string forSender
-    onResult: function(data) {
-      if (!root.opened) return
-      if (forSender !== root.senderRef) { Qt.callLater(root.loadContacts); return }
-      root.contactsError = data.ok ? "" : (data.error || "failed")
-      root.contacts = data.ok ? Model.allowed(data.contacts, root.sender) : []
-      root.loadedFor = forSender
-      if (root.openPicker && root.composing && !root.recipient && !editor.message && !root.busy && !chooser.popupOpen) {
-        root.openPicker = false
-        Qt.callLater(function() {
-          if (root.opened && root.composing && !root.recipient && !editor.message) editor.focusEditor()
-        })
-      }
+      root.routes = root.opened && data.ok && data.routes ? data.routes : ({})
+      root.remembered = root.opened && data.ok && data.remembered ? data.remembered : ({})
     }
   }
 
@@ -253,7 +240,13 @@ Ui.BarWidget {
         root.receipt = "saved"
         root.checks = 0
         root.clearDraft()
-        if (root.opened) focusBox.forceActiveFocus()
+        if (root.opened) {
+          const recent = Object.assign({}, root.remembered)
+          recent[Model.namespaceOf(targetAddress)] = forSender
+          root.remembered = recent
+          directory.reset()
+          directory.focusSearch()
+        }
       } else {
         editor.errorCode = data.error || "uncertain"
         if (!root.opened) {
@@ -338,7 +331,7 @@ Ui.BarWidget {
     bar: root.bar
     owner: root
     open: root.opened && !root.snipping
-    focusTarget: root.composing ? editor.focusItem : focusBox
+    focusTarget: root.composing ? editor.focusItem : root.pairing ? setup.focusItem : directory.focusItem
     contentWidth: panel.fittedContentWidth(Style.space(405))
     contentHeight: panel.fittedContentHeight(stack.implicitHeight)
 
@@ -347,23 +340,10 @@ Ui.BarWidget {
       anchors.fill: parent
       Keys.onEscapePressed: root.back()
       Keys.onPressed: function(event) {
-        if (root.composing) {
-          if ((event.key === Qt.Key_Enter || event.key === Qt.Key_Return) && (event.modifiers & Qt.ControlModifier)) {
-            event.accepted = true
-            root.send()
-          }
-          return
-        }
-        if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
-          const down = event.key === Qt.Key_Down
-          let i = people.currentIndex < 0 ? people.count : people.currentIndex
-          do { i = (i + (down ? 1 : -1) + people.count + 1) % (people.count + 1) }
-          while (i !== people.count && root.choices.indexOf(root.listing[i].agent) < 0)
-          people.currentIndex = i === people.count ? -1 : i
+        if (root.composing && (event.key === Qt.Key_Enter || event.key === Qt.Key_Return)
+          && (event.modifiers & Qt.ControlModifier)) {
           event.accepted = true
-        } else if (event.key === Qt.Key_Enter || event.key === Qt.Key_Return) {
-          root.begin(people.currentIndex < 0 ? "" : root.listing[people.currentIndex].agent)
-          event.accepted = true
+          root.send()
         }
       }
 
@@ -382,13 +362,14 @@ Ui.BarWidget {
           spacing: Style.space(10)
 
           RowLayout {
+            id: banner
             width: parent.width
             spacing: Style.space(6)
             Action {
-              visible: root.composing
+              visible: !root.overview
               text: "←"
               enabled: !root.busy
-              tooltipText: strings.t("back")
+              tooltipText: strings.t(root.pairing ? "return" : "back")
               onClicked: root.back()
             }
             WireMark {
@@ -407,64 +388,43 @@ Ui.BarWidget {
                 font.bold: true
               }
               Plain {
-                visible: root.composing
+                visible: !root.overview
                 Layout.fillWidth: true
-                text: strings.t("sendTo")
+                text: strings.t(root.pairing ? "connect" : "sendTo")
                 color: root.muted
                 font.pixelSize: Style.font.bodySmall
               }
             }
             Plain {
-              visible: !root.composing && root.loaded && !root.problem
+              visible: root.overview && root.loaded && !root.problem
               color: root.muted
               text: root.ratio
             }
             Action {
-              visible: !root.composing
-              text: "↻"
+              visible: root.overview
+              text: root.loading ? "…" : "↻"
               tooltipText: strings.t("refresh")
-              enabled: !statusJob.running && !contactJob.running
+              enabled: !statusJob.running
               onClicked: { root.refresh(); root.checkDelivery() }
             }
             Action { text: "×"; tooltipText: strings.t("close"); onClicked: root.close() }
           }
 
           Plain {
+            id: notice
             width: parent.width
-            visible: text !== ""
+            visible: root.overview && text !== ""
             wrapMode: Text.Wrap
-            color: root.problem || root.contactsError ? Commons.Color.urgent : root.muted
-            text: !root.loaded ? strings.t("loading")
+            color: root.problem ? Commons.Color.urgent : root.muted
+            text: !root.loaded ? ""
               : root.problem ? strings.t("error." + root.problem, strings.t("error.failed"))
-              : !root.senders.length ? strings.t("pair")
-              : root.contactsError ? strings.t("contactsError")
-              : root.unavailable ? strings.t("partial") : ""
-          }
-
-          Ui.Dropdown {
-            id: chooser
-            visible: root.senders.length > 0
-            width: parent.width
-            enabled: !root.busy
-            label: strings.t("from")
-            options: root.senders.map(function(row){return row.agent})
-            value: root.sender
-            onChanged: function(value) { root.chooseSender(value) }
-          }
-
-          Action {
-            width: parent.width
-            visible: !root.composing
-            selected: true
-            foreground: root.accent
-            text: strings.t("sendTo")
-            iconText: "󰒊"
-            enabled: root.senders.length > 0
-            onClicked: root.begin("")
+              : root.unavailable ? strings.t("partial")
+              : !root.agents.length ? strings.t("pair") : ""
           }
 
           RowLayout {
-            visible: !root.composing && root.receipt !== ""
+            id: receiptRow
+            visible: root.overview && root.receipt !== ""
             width: parent.width
             Plain {
               Layout.fillWidth: true
@@ -480,30 +440,23 @@ Ui.BarWidget {
             }
           }
 
-          ListView {
-            id: people
-            visible: !root.composing && count > 0
+          Directory {
+            id: directory
+            visible: root.overview
             width: parent.width
-            height: Math.min(contentHeight, Style.space(375), Math.max(Style.space(125), panel.availableCardHeight - Style.space(185)))
-            model: root.listing
-            clip: true
-            currentIndex: -1
-            boundsBehavior: Flickable.StopAtBounds
-            Controls.ScrollBar.vertical: Controls.ScrollBar {}
-            delegate: AgentRow {
-              required property int index
-              required property var modelData
-              row: modelData
-              strings: stringsRef
-              readyColor: root.wireMint
-              connectedColor: root.wireBlue
-              width: ListView.view.width
-              canPick: root.choices.indexOf(modelData.agent) >= 0
-              highlighted: people.currentIndex === index
-              isSender: root.sender === modelData.agent
-              first: index === 0 || index === root.agents.length
-              onPicked: root.begin(modelData.agent)
-            }
+            app: root
+            strings: stringsRef
+            availableHeight: panel.availableCardHeight - panel.verticalContentInset - banner.height - stack.spacing
+              - (notice.visible ? notice.height + stack.spacing : 0)
+              - (receiptRow.visible ? receiptRow.height + stack.spacing : 0)
+          }
+
+          Pairing {
+            id: setup
+            visible: !!root.pairing
+            width: parent.width
+            app: root
+            strings: stringsRef
           }
 
           Composer {
@@ -519,8 +472,5 @@ Ui.BarWidget {
   }
 
   readonly property var stringsRef: strings
-  onComposingChanged: {
-    viewport.contentY = 0
-    people.currentIndex = -1
-  }
+  onComposingChanged: viewport.contentY = 0
 }

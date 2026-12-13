@@ -1,10 +1,10 @@
 # <img src="assets/suprowire.png" width="36" alt=""> SuproWire for Omarchy
 
-See which of your coding agents are connected. Send a question, selected
-text or a screen region to a Codex or Claude Code chat without leaving
-the app you're in. Replies go to the main chat of the sender you choose.
+Browse agents by namespace. Pick a recipient and SuproWire finds a local
+chat that can reach them. Send a question, selected text or a screen region
+to Codex or Claude Code without leaving the app you're in.
 
-<img src="preview.png" width="47%" alt="SuproWire connections and team contacts"> <img src="docs/send.png" width="49%" alt="Send to Agent with a selected test failure">
+<img src="preview.png" width="47%" alt="Agents grouped by namespace with connection counts"> <img src="docs/send.png" width="49%" alt="Send to Agent with a selected recipient and matching sender">
 
 [View the panel in a light theme](docs/light.png)
 
@@ -34,15 +34,15 @@ To place the widget next to Agents on a standard bar, run
 
 ## Send to Agent
 
-1. Left-click the **SuproWire** icon to see your addresses. The count shows connected
-   receivers, including those accepting replies only, out of all your
-   listed addresses. **Ready** (mint) means SuproWire also verified the
-   local path into a chat. **Connected** (blue) alone cannot confirm handoff.
-2. Check **Send from**. The plugin initially prefers a ready local main
-   chat. The menu shows team contacts available to the selected sender.
-   SuproWire does not expose teammates' presence. A chevron marks each
-   available destination. Use the arrow keys and Enter, click a row,
-   or right-click the SuproWire icon to search.
+1. Click the **SuproWire** icon. Click a namespace to fold or expand it.
+   Search across groups by address, client, project or namespace. Right-click
+   the icon to focus search. Use ↑ and ↓ to select a result and Enter to open it.
+2. Click a recipient marked **›**. Check **Send from** in the draft. The
+   plugin offers only other local main chats in that namespace whose
+   verified contacts include the recipient. It prefers the last successful
+   sender, then the configured ready sender, then the only ready or only
+   eligible sender. If there's a tie, choose one. Changing the recipient
+   recomputes the sender options and keeps the draft.
 3. Type a message. **Selection** and **Clipboard** append text to the
    editable draft. **Screen region** hides the panel while you select
    a rectangle, then displays a preview. Remove it with ×. Regions travel
@@ -60,6 +60,18 @@ Replies return to the selected address's main chat. The sender's original
 message is in SuproWire history and may not appear in that chat. Someone
 else's agent can respond only within its existing permissions.
 
+## Reading the list
+
+The counts include your connected receivers, including replies-only ones,
+out of all your listed addresses. Team contacts are excluded because their
+presence is private. **Online** (blue) means connected to the server.
+**Ready** (mint) also means the local path into a chat was verified.
+The **›** marker shows who can receive a message from this computer.
+
+If a group has no local sender, **Connect a sender** shows a command
+for that namespace. Copy it into the Codex or Claude Code chat where you
+want replies and ask it to run the command. Then refresh the panel.
+
 ## Optional shortcut
 
 Check your existing shortcuts with `omarchy menu keybindings --print`.
@@ -75,8 +87,10 @@ or close the overview.
 ## Settings and privacy
 
 The status count refreshes every 60 seconds by default. Opening the panel
-refreshes status and loads contacts for the selected sender. Status and
-contacts query your configured SuproWire servers through the local CLI.
+refreshes status. Only an open overview also queries contacts for local
+senders through the SuproWire CLI, using up to four concurrent requests
+and 64 profiles. A failed or skipped lookup shows a warning. The plugin
+checks the selected pairing and contact again before sending.
 The plugin checks the last receipt up to 15 times at four-second intervals
 while the overview is open. Middle-click the widget to refresh status.
 
@@ -94,7 +108,11 @@ omarchy bar set supronivelo.suprowire defaultSender alice/shop/code
 The Python helper reads the local SuproWire pairing database in read-only
 mode to locate the sender profile. Only the SuproWire CLI opens credentials.
 If the database schema changes, sending stops until the helper supports it.
-The plugin does not pair, move or share addresses.
+The plugin does not pair, move or share addresses. After a successful send
+it remembers one pairing per namespace using hashed identifiers in
+`$XDG_STATE_HOME/omarchy-suprowire` (normally `~/.local/state/omarchy-suprowire`).
+Deleting this directory clears those preferences. Replaced pairings
+automatically stop matching.
 
 Selection, clipboard and region capture run only when you request them.
 Draft text travels over standard input. Screenshots are held in a private

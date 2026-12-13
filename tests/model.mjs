@@ -17,22 +17,74 @@ test("only verified local routes appear ready", () => {
   assert.equal(model.connected({state:"replies_only"}), true)
 })
 
-test("only contacts of the selected sender can be addressed", () => {
+test("senders cannot address themselves or cross namespaces", () => {
   const sender = "alice/shop/code"
   const review = "alice/shop/review"
   const peer = "bob/shop/api"
-  const contacts = model.allowed([sender, peer, review, "<img src=x>", "bob", null], sender)
-  const rows = [sender, review, "alice/test/qa"].map(agent => ({agent}))
-  assert.deepEqual(Array.from(model.destinations(rows, contacts, sender)), [review, peer])
+  const contacts = model.allowed([sender, peer, review, "alice/test/qa", "alice/qa", "<img src=x>", "bob", null], sender)
+  assert.deepEqual(Array.from(contacts), [peer, review])
+  assert.equal(model.address("alice/default/code"), false)
+  assert.equal(model.namespaceOf("alice/qa"), "default")
   assert.equal(model.senderKey({agent:sender, sender:true, pin:"x"}), "")
   assert.match(model.requestId(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+})
+
+const local = agent => ({ agent, sender:true, local:true, pin:"a".repeat(64), state:"online", route:"queue_ready" })
+const code = local("alice/shop/code")
+const qa = local("alice/shop/qa")
+const peer = "bob/shop/api"
+const ref = row => model.senderKey(row)
+
+test("one team row combines verified routes and does not inflate agent counts", () => {
+  const other = local("alice/test/code")
+  const stale = ref({...other, pin:"b".repeat(64)})
+  const book = model.directory([code, qa, other], {
+    [ref(code)]:[peer, peer, code.agent, qa.agent, other.agent],
+    [ref(qa)]:[peer, code.agent],
+    [stale]:["bob/test/api"]
+  })
+  assert.deepEqual(Array.from(book.entries[peer].sources), [code.agent, qa.agent])
+  assert.deepEqual(Array.from(book.entries[qa.agent].sources), [code.agent])
+  assert.equal(book.entries[peer].label, "bob/api")
+  assert.equal(book.entries["bob/test/api"], undefined)
+  assert.deepEqual(Array.from(book.choices), [code.agent, qa.agent, peer])
+  const group = book.groups[0]
+  assert.equal(group.online, 2)
+  assert.equal(group.total, 2)
+  assert.equal(group.people.length, 3)
+})
+
+test("last valid pairing then preferred ready sender, ties require a choice", () => {
+  const list = [code, qa]
+  const both = [code.agent, qa.agent]
+  assert.equal(model.suggest(list, both, ref(qa), code.agent), qa.agent)
+  assert.equal(model.suggest(list, both, "stale", code.agent), code.agent)
+  assert.equal(model.suggest(list, both, "stale", ""), "")
+  assert.equal(model.suggest(list, [qa.agent], ref(code), code.agent), qa.agent)
+  assert.equal(model.suggest(list, [], ref(code), code.agent), "")
+  const waiting = {...code, state:"waiting"}
+  assert.equal(model.suggest([waiting, qa], both, "", code.agent), qa.agent)
+})
+
+test("search reveals collapsed groups and setup is offered only without a sender", () => {
+  const agents = [{agent:"alice/cloud/test", state:"online"}, {agent:"alice/other", state:"offline"},
+                  {...code, project:"Marketplace"}, {agent:"alice/constructor/qa", state:"online"}]
+  const book = model.directory(agents, {})
+  const rows = model.listing(book.groups, "", {shop:true})
+  assert.equal(rows[0].ns, "shop")
+  assert.equal(rows.some(r => r.agent === code.agent), false)
+  assert.equal(rows.find(r => r.ns === "default").collapsed, true)
+  assert.deepEqual(Array.from(rows.filter(r => r.connect), r => r.ns), ["cloud","constructor"])
+  assert.equal(model.listing(book.groups, " MARKET ", {shop:true})[1].agent, code.agent)
+  assert.equal(model.listing(book.groups, "default", {})[1].label, "other")
+  assert.equal(model.listing(book.groups, "missing", {}).length, 0)
 })
 
 test("untrusted text is plain and never enters a shared tooltip", () => {
   assert.equal(model.clean("<img src=x>\u202e"), "img src=x")
   assert.match(read("Plain.qml"), /textFormat: Text.PlainText/)
   assert.match(read("Composer.qml"), /textFormat: TextEdit.PlainText/)
-  for (const file of ["AgentRow.qml","BarWidget.qml","Composer.qml"])
+  for (const file of ["AgentRow.qml","BarWidget.qml","Composer.qml","Directory.qml","Pairing.qml"])
     for (const line of read(file).split("\n").filter(l => l.includes("tooltipText:")))
       assert.doesNotMatch(line,/\.agent|\.project|\.message|\.recipient|\.lastTarget|\.sender\b/)
 })

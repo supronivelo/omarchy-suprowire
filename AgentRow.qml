@@ -1,84 +1,81 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls as Controls
 import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
 
-Column {
+Rectangle {
   id: item
-  required property var row
+  required property var entry
+  required property var app
   required property var strings
-  required property bool first
-  required property bool canPick
-  required property bool isSender
   required property bool highlighted
-  required property color readyColor
-  required property color connectedColor
-  signal picked()
-  readonly property color ink: Commons.Color.popups.text
-  readonly property color muted: Qt.alpha(ink, 0.75)
+  readonly property var row: entry.row
+  readonly property bool canPick: entry.sources.length > 0
   readonly property string client: row.client === "codex" ? "Codex" : row.client === "claude" ? "Claude Code" : ""
   readonly property string project: Model.clean(row.project)
-  readonly property string details: [client, project, isSender ? strings.t("sender") : ""].filter(Boolean).join(" · ")
+  readonly property string detail: row.team ? strings.t("team")
+    : project && project !== entry.ns ? project
+    : client.toLowerCase().split(" ")[0] === entry.name ? "" : client
+  implicitHeight: Style.space(34)
+  radius: Style.cornerRadius
+  color: canPick && (hover.hovered || highlighted) ? Style.hoverFillFor(app.ink, app.accent) : "transparent"
 
   RowLayout {
-    visible: item.first
-    height: Style.space(27)
-    width: parent.width
+    anchors.fill: parent
+    anchors.leftMargin: Style.space(7)
+    anchors.rightMargin: Style.space(9)
+    spacing: Style.space(9)
     Plain {
-      text: item.strings.t(item.row.team ? "team" : "mine")
-      color: item.muted
-      font.bold: true
+      text: item.row.team ? "󰀄" : item.row.local ? "" : "󰍹"
+      color: item.row.team ? item.app.wireBlue : item.app.muted
+      font.pixelSize: Style.font.iconLarge
+    }
+    Plain {
+      text: item.entry.label
+      Layout.maximumWidth: parent.width * (detailText.visible ? 0.43 : 0.57)
+      elide: Text.ElideMiddle
+      font.bold: item.canPick
+    }
+    Plain {
+      id: detailText
+      visible: text !== ""
+      text: item.detail
+      Layout.fillWidth: true
+      Layout.preferredWidth: 1
+      color: item.app.muted
       font.pixelSize: Style.font.bodySmall
     }
-    Rectangle { Layout.fillWidth: true; height: 1; color: Qt.alpha(item.ink, 0.2) }
-  }
-  Rectangle {
-    width: parent.width
-    height: Style.space(item.details ? 48 : 37)
-    radius: Style.cornerRadius
-    color: item.canPick && (hover.hovered || item.highlighted) ? Style.hoverFillFor(item.ink, Commons.Color.accent) : "transparent"
-    RowLayout {
-      anchors.fill: parent
-      anchors.leftMargin: Style.space(5)
-      anchors.rightMargin: Style.space(8)
-      spacing: Style.space(10)
-      Plain {
-        text: item.row.team ? "󰀄" : item.row.local ? "" : "󰍹"
-        color: item.isSender || item.row.team ? Commons.Color.accent : item.muted
-        font.pixelSize: Style.font.iconLarge
-      }
-      Column {
-        Layout.fillWidth: true
-        Plain {
-          width: parent.width
-          text: item.row.agent
-          elide: Text.ElideMiddle
-          font.bold: item.isSender
-        }
-        Plain {
-          visible: text !== ""
-          width: parent.width
-          text: item.details
-          color: item.muted
-          font.pixelSize: Style.font.bodySmall
-        }
-      }
-      Plain {
-        visible: !item.row.team
-        font.pixelSize: Style.font.bodySmall
-        text: (Model.connected(item.row) ? "● " : "○ ") + item.strings.t("state." + Model.status(item.row))
-        color: Model.ready(item.row) ? item.readyColor
-          : Model.connected(item.row) ? item.connectedColor
-          : item.row.state === "uncertain" ? Commons.Color.warning : item.muted
-      }
-      Plain {
-        text: item.canPick ? "›" : " "
-        color: Commons.Color.accent
-        font.pixelSize: Style.font.title
-      }
+    Item { visible: !detailText.visible; Layout.fillWidth: true }
+    Plain {
+      visible: !item.row.team
+      font.pixelSize: Style.font.bodySmall
+      text: (Model.connected(item.row) ? "● " : "○ ") + item.strings.t("state." + Model.status(item.row))
+      color: Model.ready(item.row) ? item.app.wireMint
+        : Model.connected(item.row) ? item.app.wireBlue
+        : item.row.state === "uncertain" ? Commons.Color.warning : item.app.muted
     }
-    HoverHandler { id: hover; cursorShape: item.canPick ? Qt.PointingHandCursor : Qt.ArrowCursor }
-    TapHandler { enabled: item.canPick; onTapped: item.picked() }
+    Plain {
+      text: item.canPick ? "›" : " "
+      color: item.app.wireBlue
+      font.pixelSize: Style.font.title
+    }
+  }
+
+  HoverHandler { id: hover; cursorShape: item.canPick ? Qt.PointingHandCursor : Qt.ArrowCursor }
+  TapHandler { enabled: item.canPick; onTapped: item.app.begin(item.entry.agent) }
+  Controls.ToolTip {
+    visible: hover.hovered && item.app.opened && item.app.overview && !item.app.loading
+    delay: 600
+    contentItem: Plain {
+      text: item.entry.agent + (item.canPick ? "" : "\n" + item.strings.t("noRoute"))
+      font.pixelSize: Style.font.bodySmall
+    }
+    background: Rectangle {
+      color: Commons.Color.popups.background
+      radius: Style.cornerRadius
+      border.color: Qt.alpha(item.app.ink, 0.3)
+    }
   }
 }

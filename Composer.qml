@@ -17,7 +17,7 @@ Column {
   property string requestKey: ""
   property string previous: ""
   readonly property string message: body.text
-  readonly property Item focusItem: app.recipient ? body : destination
+  readonly property Item focusItem: app.sender ? body : fromPicker
   readonly property bool waiting: !!app.recipientRow && ["offline", "off", "registered", "paused"].indexOf(app.recipientRow.state) >= 0
   spacing: Style.space(10)
 
@@ -31,8 +31,8 @@ Column {
   }
 
   function focusEditor() {
-    if (app.recipient) body.forceActiveFocus()
-    else if (app.choices.length && !destination.popupOpen) destination.open()
+    if (app.sender) body.forceActiveFocus()
+    else if (app.sources.length && !fromPicker.popupOpen) fromPicker.open()
   }
 
   function dropImage() {
@@ -43,6 +43,7 @@ Column {
   function clear() {
     serial++
     destination.close()
+    fromPicker.close()
     body.clear()
     dropImage()
     previous = ""
@@ -74,8 +75,21 @@ Column {
     triggerLabel: draft.strings.t("pick")
     placeholderText: draft.strings.t("search")
     onChanged: function(value) {
-      draft.app.recipient = value
-      draft.errorCode = ""
+      draft.app.begin(value)
+    }
+  }
+
+  Ui.SearchableDropdown {
+    id: fromPicker
+    width: parent.width
+    label: draft.strings.t("from")
+    enabled: !draft.app.busy && options.length > 0
+    options: draft.app.sources
+    value: draft.app.sender
+    triggerLabel: draft.strings.t("pickSender")
+    placeholderText: draft.strings.t("search")
+    onChanged: function(value) {
+      draft.app.chooseSender(value)
       Qt.callLater(function() { body.forceActiveFocus() })
     }
   }
@@ -85,9 +99,7 @@ Column {
     wrapMode: Text.Wrap
     visible: text !== ""
     color: draft.waiting ? Commons.Color.warning : draft.app.muted
-    text: draft.waiting ? draft.strings.t("waiting")
-      : draft.app.loadedFor && !draft.app.choices.length && !draft.app.contactsError
-        ? draft.strings.t("none") : ""
+    text: draft.waiting ? draft.strings.t("waiting") : ""
   }
 
   RowLayout {

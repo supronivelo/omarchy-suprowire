@@ -4,11 +4,12 @@ import io
 import json
 import os
 from pathlib import Path
-import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -25,7 +26,8 @@ class WireTest(unittest.TestCase):
     def setUp(self):
         temp = self.enterContext(tempfile.TemporaryDirectory())
         self.root = Path(temp)
-        self.enterContext(patch.dict(os.environ, HOME=temp, PATH=temp, SUPROWIRE_STATE_DIR=temp))
+        self.enterContext(patch.dict(os.environ, clear=True, HOME=temp, PATH=temp,
+                                     SUPROWIRE_STATE_DIR=temp, XDG_STATE_HOME=temp))
         self.profile = self.root / "private"
         self.profile.touch(mode=0o600)
         self.connection = sqlite3.connect(wire.database())
@@ -95,10 +97,100 @@ class WireTest(unittest.TestCase):
 
     def test_slow_client_times_out(self):
         self.fake("import time; time.sleep(10)")
-        handler = signal.signal(signal.SIGALRM, wire.expired)
-        self.addCleanup(signal.signal, signal.SIGALRM, handler)
         with self.assertRaisesRegex(wire.WireError, "timeout"):
-            wire.client("status", timeout=1)
+            wire.client("status", timeout=0.25)
+        with self.assertRaisesRegex(wire.WireError, "timeout"):
+            wire.client("send", body=b"a" * 64000, timeout=0.25)
+
+    def fake_directory(self, second_script):
+        other = "alice/shop/review"
+        profile = self.root / "second"
+        profile.touch(mode=0o600)
+        self.connection.execute("INSERT INTO bindings VALUES (?,?,?,?,?,?,?,?,?)", (
+            other, "codex", "shop", 12, 22, str(profile), str(uuid4()), str(uuid4()), "waiting",
+        ))
+        self.connection.commit()
+        payload = dict(bindings=[
+            dict(agent=a, state="waiting", current=False, client="codex", project="shop")
+            for a in (ME, other)
+        ] + [dict(agent="alice/shop/remote", state="online", client="codex")])
+        self.fake(f"""
+if sys.argv[1:] == ["status"]:
+    print({json.dumps(payload)!r})
+elif sys.argv[1:] == ["--profile", {str(self.profile)!r}, "contacts"]:
+    print({json.dumps(IDENTITY)!r})
+elif sys.argv[1:] == ["--profile", {str(profile)!r}, "contacts"]:
+    {second_script}
+else:
+    sys.exit(1)
+""")
+        return other + "@" + wire.sender(other)["pin"]
+
+    def test_directory_keeps_verified_empty_lists(self):
+        second = dict(IDENTITY, agent="alice/shop/review", agent_id=12, contacts=[])
+        ref = self.fake_directory(f"print({json.dumps(second)!r})")
+        status = self.invoke("status")
+        result = self.invoke("directory")
+        self.assertNotIn("routes", status)
+        self.assertEqual(status["agents"], result["agents"])
+        self.assertEqual(status["unavailable"], result["unavailable"])
+        self.assertEqual(result["routes"], {self.ref: [PEER], ref: []})
+        self.assertFalse(result["partial"])
+        self.assertNotIn(str(self.root), str(result))
+
+    def test_directory_profile_failure_is_local(self):
+        # A good identity under the wrong profile must not be used by that sender.
+        self.fake_directory(f"print({json.dumps(IDENTITY)!r})")
+        result = self.invoke("directory")
+        self.assertTrue(result["partial"])
+        self.assertEqual(result["routes"], {self.ref: [PEER]})
+
+    def test_directory_deadline_and_reaping(self):
+        pidfile = self.root / "child"
+        self.fake_directory(f"import os, time; open({str(pidfile)!r}, 'w').write(str(os.getpid())); time.sleep(10)")
+        started = time.monotonic()
+        with patch.object(wire, "DIRECTORY_SECONDS", 0.75):
+            result = wire.directory()
+        self.assertLess(time.monotonic() - started, 2.5)
+        self.assertTrue(result["partial"])
+        self.assertEqual(result["routes"], {self.ref: [PEER]})
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pidfile.read_text()), 0)
+
+    def test_directory_output_budget_preserves_whole_routes(self):
+        mains = {f"alice/shop/s{i}": dict(agent=f"alice/shop/s{i}", pin="f" * 64)
+                 for i in range(wire.DIRECTORY_PROFILES + 1)}
+        summary = dict(agents=[dict(agent=a, sender=True) for a in mains], unavailable=0)
+        targets = ["b" * 32 + "/shop/" + f"worker{i:026}" for i in range(wire.MAX_ROWS)]
+        with (patch.object(wire, "snapshot", return_value=(summary, mains)),
+              patch.object(wire, "contacts", return_value=targets) as lookup):
+            result = wire.directory()
+        self.assertTrue(result["partial"])
+        self.assertEqual(lookup.call_count, wire.DIRECTORY_PROFILES)
+        self.assertLess(len(json.dumps(dict(ok=True, **result), separators=(",", ":"))), 1048576)
+        self.assertGreater(len(result["routes"]), 0)
+        self.assertLess(len(result["routes"]), wire.DIRECTORY_PROFILES)
+        for route in result["routes"].values():
+            self.assertEqual(route, targets)
+
+    def test_directory_bounds_parallel_workers(self):
+        threads = set()
+        barrier = threading.Barrier(wire.DIRECTORY_WORKERS, timeout=2)
+
+        def lookup(main, *, timeout):
+            threads.add(threading.get_ident())
+            barrier.wait()
+            return []
+
+        mains = {f"alice/shop/s{i}": dict(agent=f"alice/shop/s{i}", pin="f" * 64)
+                 for i in range(wire.DIRECTORY_WORKERS * 2)}
+        summary = dict(agents=[dict(agent=a, sender=True) for a in mains], unavailable=0)
+        with (patch.object(wire, "snapshot", return_value=(summary, mains)),
+              patch.object(wire, "contacts", side_effect=lookup)):
+            result = wire.directory()
+        self.assertEqual(len(threads), wire.DIRECTORY_WORKERS)
+        self.assertFalse(result["partial"])
+        self.assertEqual(len(result["routes"]), len(mains))
 
     def test_ambiguous_binding(self):
         self.connection.execute("INSERT INTO bindings SELECT * FROM bindings")
@@ -116,7 +208,7 @@ class WireTest(unittest.TestCase):
             stdin.buffer = io.BytesIO(b"private")
             with self.assertRaisesRegex(wire.WireError, "sender"):
                 wire.send(self.ref, PEER, str(uuid4()))
-            cli.assert_called_once_with("--profile", str(self.profile), "contacts")
+            cli.assert_called_once_with("--profile", str(self.profile), "contacts", timeout=12)
 
     def test_contact_and_identity_validation(self):
         for fields, code in [

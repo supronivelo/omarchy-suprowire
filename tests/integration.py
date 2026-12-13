@@ -48,8 +48,8 @@ class Integration(unittest.TestCase):
         self.assertTrue(select.select([server.stderr], [], [], 10)[0], "Server timeout")
         line = server.stderr.readline().decode().strip()
         self.assertRegex(line, r"^SuproWire listening on 127\.0\.0\.1:\d+$")
-        invite = self.execute("suprowire-server", "bootstrap", "team", "alice",
-                              "--url", "http://" + line.split()[-1])
+        self.url = "http://" + line.split()[-1]
+        invite = self.execute("suprowire-server", "bootstrap", "team", "alice", "--url", self.url)
         self.cli("owner", "enroll", text=invite)
         self.cli("owner", "register", "code", "--out", "code", "--visibility", "namespace")
         self.cli("owner", "register", "review", "--out", "review")
@@ -76,6 +76,34 @@ class Integration(unittest.TestCase):
         self.assertIs(result["ok"], ok, result)
         return result
 
+    def test_directory_keeps_namespaces_separate(self):
+        # Deliberately reuse both local and remote short names in a second namespace.
+        invite = self.execute("suprowire-server", "bootstrap", "studio", "alice", "--url", self.url)
+        self.cli("studio", "enroll", text=invite)
+        self.cli("studio", "register", "code", "--out", "studio-code")
+        self.cli("studio", "register", "review", "--out", "studio-review")
+        self.cli("studio", "setup")
+        self.cli("studio-code", "connect", CLAUDE_CODE_SESSION_ID=str(uuid4()))
+
+        status = self.plugin("status")
+        keys = {r["agent"]: r["agent"] + "@" + r["pin"] for r in status["agents"] if r["sender"]}
+        self.assertEqual(set(keys), {"alice/team/code", "alice/studio/code"})
+        directory = self.plugin("directory")
+        self.assertIs(directory["partial"], False)
+        self.assertEqual(directory["agents"], status["agents"])
+        self.assertEqual(directory["unavailable"], 0)
+        routes = directory["routes"]
+        self.assertEqual(set(routes), set(keys.values()))
+        self.assertCountEqual(routes[keys["alice/team/code"]], ["alice/team/review", "bob/team/qa"])
+        self.assertEqual(routes[keys["alice/studio/code"]], ["alice/studio/review"])
+
+        # A missing sender profile must not suppress healthy routes or leak stale ones.
+        (self.root / "studio-code").unlink()
+        partial = self.plugin("directory")
+        self.assertIs(partial["partial"], True)
+        team = keys["alice/team/code"]
+        self.assertEqual(partial["routes"], {team: routes[team]})
+
     def test_round_trip(self):
         rows = {r["agent"]: r for r in self.plugin("status")["agents"]}
         code = rows["alice/team/code"]
@@ -90,10 +118,12 @@ class Integration(unittest.TestCase):
         self.plugin("send", sender, "bob/team/private", str(uuid4()), text="hidden", ok=False)
         stale = sender[:-1] + ("1" if sender.endswith("0") else "0")
         self.plugin("send", stale, qa, str(uuid4()), text="stale", ok=False)
+        self.assertEqual(self.plugin("directory")["remembered"], {})
 
         body = "Zkontroluj prosím #42\n<test> $(echo literal)"
         send = ("send", sender, qa, str(uuid4()))
         mid = self.plugin(*send, text=body)["id"]
+        self.assertEqual(self.plugin("directory")["remembered"], {"team": sender})
         self.assertEqual(self.plugin(*send, text=body)["id"], mid)
         message, = self.cli("qa", "inbox")["messages"]
         self.assertEqual((message["id"], message["body"], message["sender"]), (mid, body, code["agent"]))
