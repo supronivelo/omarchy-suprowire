@@ -12,7 +12,7 @@ to Codex or Claude Code without leaving the app you're in.
 
 - Omarchy with its Quickshell bar, tested on 4.6.1.
 - The [SuproWire client](https://github.com/supronivelo/suprowire/releases)
-  on PATH or in `~/.local/bin`. Tested with **0.18.2** and pairing database
+  on PATH or in `~/.local/bin`. Tested with **1.1.0** and pairing database
   schema 6. Connect at least one local main chat using the
   [pairing guide](https://github.com/supronivelo/suprowire/blob/main/docs/start.md).
   SuproWire Cloud and self-hosted servers both work.
@@ -35,6 +35,11 @@ To place the widget next to Agents on a standard bar, run
 ## Send to Agent
 
 1. Click the **SuproWire** icon. Click a namespace to fold or expand it.
+   Each namespace keeps **Automatic senders** collapsed by default.
+   These addresses were created on demand when sending a message. Chats
+   you connected yourself stay in the main list, even with generated names.
+   Hover over a chat to see if its original name was generated.
+   The counts include both groups. Search reveals hidden matches.
    Search across groups by address, client, project or namespace. Right-click
    the icon to focus search. Use ↑ and ↓ to select a result and Enter to open it.
 2. Click a recipient marked **›**. Check **Send from** in the draft. The

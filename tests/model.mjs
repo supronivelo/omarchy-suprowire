@@ -80,6 +80,26 @@ test("search reveals collapsed groups and setup is offered only without a sender
   assert.equal(model.listing(book.groups, "missing", {}).length, 0)
 })
 
+test("only automatic origins fold, independently per namespace, and search reveals them", () => {
+  const hidden = {agent:"alice/shop/renamed", creation_type:"automatic", state:"online"}
+  const other = {agent:"alice/renamed", creation_type:"automatic", state:"replies_only"}
+  const named = {agent:"alice/shop/codex-0123456789", creation_type:"generated", state:"replies_only"}
+  const book = model.directory([hidden, named, {...code, creation_type:"manual"}, other], {[ref(code)]:[hidden.agent]})
+  const rows = model.listing(book.groups, "", {})
+  assert.deepEqual(Array.from(rows.filter(r => r.agent), r => r.agent), [named.agent, code.agent])
+  assert.deepEqual([rows[0].online, rows[0].total], [3,3])
+  const header = rows.find(r => r.automatic)
+  assert.equal(header.total, 1)
+  const unfolded = {[header.foldKey]:false}
+  const open = model.listing(book.groups, "", unfolded)
+  assert.deepEqual(Array.from(open.find(r => r.agent === hidden.agent).sources), [code.agent])
+  assert.equal(open.some(r => r.agent === other.agent), false)
+  assert.equal(model.listing(book.groups, "", {...unfolded, shop:true}).some(r => r.agent), false)
+  const folded = {shop:true}
+  assert.equal(model.listing(book.groups, "renamed", folded).filter(r => r.agent).length, 2)
+  assert.equal(model.listing(book.groups, "", folded).some(r => r.agent), false)
+})
+
 test("untrusted text is plain and never enters a shared tooltip", () => {
   assert.equal(model.clean("<img src=x>\u202e"), "img src=x")
   assert.match(read("Plain.qml"), /textFormat: Text.PlainText/)

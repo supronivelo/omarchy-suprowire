@@ -30,7 +30,7 @@ Column {
   function fold(entry) {
     if (query) return
     const next = Object.assign({}, folded)
-    next[entry.ns] = !entry.collapsed
+    next[entry.foldKey || entry.ns] = !entry.collapsed
     folded = next
     search.forceActiveFocus()
   }
@@ -136,6 +136,8 @@ Column {
       Component {
         id: heading
         Rectangle {
+          readonly property bool nested: !!cell.modelData.automatic
+          id: groupHeading
           implicitHeight: Style.space(32)
           radius: Style.cornerRadius
           activeFocusOnTab: !directory.query
@@ -143,19 +145,19 @@ Column {
             ? Style.hoverFillFor(directory.app.ink, directory.app.accent) : "transparent"
           RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: Style.space(5)
+            anchors.leftMargin: Style.space(groupHeading.nested ? 22 : 5)
             anchors.rightMargin: Style.space(9)
             spacing: Style.space(8)
             Plain {
-              color: directory.app.wireBlue
+              color: groupHeading.nested ? directory.app.muted : directory.app.wireBlue
               text: cell.modelData.collapsed ? "▸" : "▾"
             }
             Plain {
-              text: cell.modelData.ns.toUpperCase()
-              Layout.maximumWidth: parent.width * 0.65
+              text: groupHeading.nested ? directory.strings.t("automaticSenders") : cell.modelData.ns.toUpperCase()
+              Layout.maximumWidth: parent.width * (groupHeading.nested ? 0.8 : 0.65)
               font.pixelSize: Style.font.bodySmall
-              font.bold: true
-              color: directory.app.wireBlue
+              font.bold: !groupHeading.nested
+              color: groupHeading.nested ? directory.app.muted : directory.app.wireBlue
             }
             Rectangle {
               Layout.fillWidth: true
@@ -163,7 +165,8 @@ Column {
               color: Qt.alpha(directory.app.ink, 0.17)
             }
             Plain {
-              text: I18n.formatNumber(cell.modelData.online) + "/" + I18n.formatNumber(cell.modelData.total)
+              text: groupHeading.nested ? I18n.formatNumber(cell.modelData.total)
+                : I18n.formatNumber(cell.modelData.online) + "/" + I18n.formatNumber(cell.modelData.total)
               color: directory.app.muted
               font.pixelSize: Style.font.bodySmall
             }

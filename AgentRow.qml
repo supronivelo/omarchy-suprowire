@@ -24,7 +24,7 @@ Rectangle {
 
   RowLayout {
     anchors.fill: parent
-    anchors.leftMargin: Style.space(7)
+    anchors.leftMargin: Style.space(item.row.creation_type === "automatic" ? 24 : 7)
     anchors.rightMargin: Style.space(9)
     spacing: Style.space(9)
     Plain {
@@ -69,7 +69,9 @@ Rectangle {
     visible: hover.hovered && item.app.opened && item.app.overview && !item.app.loading
     delay: 600
     contentItem: Plain {
-      text: item.entry.agent + (item.canPick ? "" : "\n" + item.strings.t("noRoute"))
+      text: item.entry.agent
+        + (item.row.creation_type === "generated" ? "\n" + item.strings.t("generatedName") : "")
+        + (item.canPick ? "" : "\n" + item.strings.t("noRoute"))
       font.pixelSize: Style.font.bodySmall
     }
     background: Rectangle {

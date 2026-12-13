@@ -54,6 +54,8 @@
   "error.screenshot": "Capture the region again before sending.",
   "pickSender": "Choose a sender",
   "searchAgents": "Search agents, projects or namespaces",
+  "automaticSenders": "Automatic senders",
+  "generatedName": "Generated name",
   "noMatches": "No matching agents",
   "clear": "Clear search",
   "noRoute": "No other local sender can reach this address.",

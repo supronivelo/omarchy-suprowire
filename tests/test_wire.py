@@ -83,6 +83,16 @@ class WireTest(unittest.TestCase):
         self.assertNotIn(str(self.root), str(result))
         self.assertEqual(self.connection.execute("PRAGMA user_version").fetchone()[0], 6)
 
+    def test_status_uses_only_declared_origins(self):
+        types = ["manual", "generated", "automatic", "secret", None]
+        rows = [dict(agent=f"alice/shop/test-{i}", creation_type=origin, state="online")
+                for i, origin in enumerate(types)]
+        rows.append(dict(agent="alice/shop/codex-0123456789", state="replies_only"))
+        self.fake(f"print({json.dumps(dict(bindings=rows))!r})")
+        agents = self.invoke("status")["agents"]
+        self.assertEqual([a.get("creation_type") for a in agents], types[:3] + [None] * 3)
+        self.assertTrue(all("creation_type" not in a for a in agents[3:]))
+
     def test_binding_changes(self):
         with self.assertRaisesRegex(wire.WireError, "sender"):
             wire.sender(ME + "@")

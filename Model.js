@@ -105,7 +105,17 @@ function listing(groups, query, folded) {
     const collapsed = !q && (typeof folded[ns] === "boolean" ? folded[ns] : !group.online && !group.senders)
     result.push({header:true, ns, online:group.online, total:group.total, collapsed})
     if (collapsed) continue
-    for (const person of people) result.push(person)
+    const automatic = []
+    for (const person of people) {
+      if (person.row.creation_type === "automatic") automatic.push(person)
+      else result.push(person)
+    }
+    if (automatic.length) {
+      const foldKey = "automatic/" + ns
+      const hidden = !q && folded[foldKey] !== false
+      result.push({header:true, automatic:true, ns, foldKey, total:automatic.length, collapsed:hidden})
+      if (!hidden) for (const person of automatic) result.push(person)
+    }
     if (!group.senders) result.push({connect:true, ns})
   }
   return result

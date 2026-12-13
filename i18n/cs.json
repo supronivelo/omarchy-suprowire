@@ -54,6 +54,8 @@
   "error.screenshot": "Před odesláním vytvoř výřez znovu.",
   "pickSender": "Vyber odesílatele",
   "searchAgents": "Hledat agenty, projekty nebo namespace",
+  "automaticSenders": "Automatičtí odesílatelé",
+  "generatedName": "Vygenerované jméno",
   "noMatches": "Žádní odpovídající agenti",
   "clear": "Vymazat hledání",
   "noRoute": "Z žádného jiného místního chatu sem nelze psát.",

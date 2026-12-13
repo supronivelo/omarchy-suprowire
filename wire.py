@@ -194,8 +194,12 @@ def snapshot():
         main = mains.get(agent)
         eligible = bool(local and main and host == main["host"] and not row.get("replies_only")
                         and state not in {"disabled", "off", "replies_only"})
-        agents.append(dict(agent=agent, client=host, state=state, route=route, project=project,
-                           local=local, sender=eligible, pin=main["pin"] if eligible else ""))
+        item = dict(agent=agent, client=host, state=state, route=route, project=project,
+                    local=local, sender=eligible, pin=main["pin"] if eligible else "")
+        origin = row.get("creation_type")
+        if origin in ("manual", "generated", "automatic"):
+            item["creation_type"] = origin
+        agents.append(item)
     return dict(agents=agents, unavailable=unavailable), mains
 
 
