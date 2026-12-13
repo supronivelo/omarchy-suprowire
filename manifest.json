@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "supronivelo.suprowire",
+  "name": "SuproWire",
+  "version": "0.1.0",
+  "author": "Supro Nivelo",
+  "license": "Apache-2.0",
+  "description": "Check your Codex and Claude Code connections and send text or a screen region to an agent from the bar.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "SuproWire",
+    "description": "Agent connections and Send to Agent",
+    "category": "AI",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "refreshSeconds": 60,
+      "showCount": true,
+      "defaultSender": ""
+    },
+    "schema": [
+      {
+        "key": "refreshSeconds",
+        "type": "integer",
+        "label": "Status refresh in seconds (0 for manual)",
+        "min": 0,
+        "max": 3600,
+        "step": 15,
+        "defaultValue": 60
+      },
+      {
+        "key": "showCount",
+        "type": "boolean",
+        "label": "Show connected / total",
+        "defaultValue": true
+      },
+      {
+        "key": "defaultSender",
+        "type": "string",
+        "label": "Preferred sending address",
+        "defaultValue": ""
+      }
+    ]
+  }
+}

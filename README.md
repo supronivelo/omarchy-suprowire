@@ -1,0 +1,134 @@
+# SuproWire for Omarchy
+
+See which of your coding agents are connected. Send a question, selected
+text or a screen region to a Codex or Claude Code chat without leaving
+the app you're in. Replies go to the main chat of the sender you choose.
+
+<img src="preview.png" width="47%" alt="SuproWire connections and team contacts"> <img src="docs/send.png" width="49%" alt="Send to Agent with a selected test failure">
+
+## Requirements
+
+- Omarchy with its Quickshell bar, tested on 4.6.1.
+- The [SuproWire client](https://github.com/supronivelo/suprowire/releases)
+  on PATH or in `~/.local/bin`. Tested with **0.18.2** and pairing database
+  schema 6. Connect at least one local main chat using the
+  [pairing guide](https://github.com/supronivelo/suprowire/blob/main/docs/start.md).
+  SuproWire Cloud and self-hosted servers both work.
+- Python 3.11 or newer with SQLite support. No pip dependencies.
+- For optional text capture install `wl-clipboard`. For screen regions
+  install `slurp` and `grim`. These tools are present on many Omarchy systems.
+
+## Install
+
+Review the code before enabling any shell plugin. It runs with your desktop
+user's permissions.
+
+```sh
+omarchy plugin add https://github.com/supronivelo/omarchy-suprowire.git --enable
+```
+
+To place the widget next to Agents on a standard bar, run
+`omarchy bar move supronivelo.suprowire --before omarchy.agents`.
+
+## Send to Agent
+
+1. Left-click **⇄** to see your addresses. The count shows connected
+   receivers, including those accepting replies only, out of all your
+   listed addresses. **Ready** means SuproWire also verified the local
+   path into a chat. **Connected** alone cannot confirm handoff.
+2. Check **Send from**. The plugin initially prefers a ready local main
+   chat. The menu shows team contacts available to the selected sender.
+   SuproWire does not expose teammates' presence. A chevron marks each
+   available destination. Use the arrow keys and Enter, click a row,
+   or right-click **⇄** to search.
+3. Type a message. **Selection** and **Clipboard** append text to the
+   editable draft. **Screen region** hides the panel while you select
+   a rectangle, then displays a preview. Remove it with ×. Regions travel
+   as PNG file attachments, up to 4 MiB. The recipient needs permission
+   to download files. The message limit is 16,000 UTF-16 code units.
+4. Review the sender, recipient and content. Click **Send** or press
+   **Ctrl + Enter**. Esc backs out and discards the draft. Closing the
+   panel also discards a draft. Sending to an offline receiver queues
+   the message on your server.
+5. The panel shows the latest confirmed receipt for your last send.
+   Use refresh to check again. If confirmation failed, retry the unchanged
+   draft before closing the panel to reuse the same request ID.
+
+Replies return to the selected address's main chat. The sender's original
+message is in SuproWire history and may not appear in that chat. Someone
+else's agent can respond only within its existing permissions.
+
+## Optional shortcut
+
+Check your existing shortcuts with `omarchy menu keybindings --print`.
+For a free key combination, add this line to `~/.config/hypr/bindings.lua`.
+
+```lua
+o.bind("SUPER + ALT + W", "SuproWire Send to Agent", "omarchy-shell supronivelo.suprowire compose")
+```
+
+You can also run `omarchy-shell supronivelo.suprowire toggle` to open
+or close the overview.
+
+## Settings and privacy
+
+The status count refreshes every 60 seconds by default. Opening the panel
+refreshes status and loads contacts for the selected sender. Status and
+contacts query your configured SuproWire servers through the local CLI.
+The plugin checks the last receipt up to 15 times at four-second intervals
+while the overview is open. Middle-click the widget to refresh status.
+
+```sh
+# Disable periodic status checks. Open the panel to refresh.
+omarchy bar set supronivelo.suprowire refreshSeconds 0 --json
+# Restore the default interval. Positive intervals have a 15-second minimum.
+omarchy bar set supronivelo.suprowire refreshSeconds 60 --json
+# Hide the count.
+omarchy bar set supronivelo.suprowire showCount false --json
+# Replace this example with your paired main address.
+omarchy bar set supronivelo.suprowire defaultSender alice/shop/code
+```
+
+The Python helper reads the local SuproWire pairing database in read-only
+mode to locate the sender profile. Only the SuproWire CLI opens credentials.
+If the database schema changes, sending stops until the helper supports it.
+The plugin does not pair, move or share addresses.
+
+Selection, clipboard and region capture run only when you request them.
+Draft text travels over standard input. Screenshots are held in a private
+directory under `$XDG_RUNTIME_DIR/suprowire-omarchy` and removed when
+discarded or sent. After a crash, the next capture removes leftover
+regions older than one hour. The configured SuproWire server receives the
+content you send and its operator can read it. Check the preview for secrets.
+
+## Update and removal
+
+```sh
+omarchy plugin update supronivelo.suprowire
+```
+
+To uninstall, remove any shortcut you added, then run
+
+```sh
+omarchy plugin remove supronivelo.suprowire
+```
+
+Your SuproWire client, pairings and server stay in place.
+
+## Development
+
+```sh
+omarchy plugin validate .
+omarchy agent look plugin .
+python3 -B -m unittest discover -s tests
+node --test tests/model.mjs
+# Requires matching suprowire and suprowire-server binaries on PATH.
+python3 -B tests/integration.py
+```
+
+The integration test creates temporary accounts and a loopback server.
+It uses simulated capture tools and never sends to your configured chats.
+
+## License
+
+[Apache License 2.0](LICENSE)
