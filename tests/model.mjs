@@ -45,7 +45,8 @@ test("one team row combines verified routes and does not inflate agent counts", 
   })
   assert.deepEqual(Array.from(book.entries[peer].sources), [code.agent, qa.agent])
   assert.deepEqual(Array.from(book.entries[qa.agent].sources), [code.agent])
-  assert.equal(book.entries[peer].label, "bob/api")
+  assert.equal(book.entries[peer].agent, "bob/shop/api")
+  assert.equal(model.listing(book.groups, "bob/api", {})[1].agent, peer)
   assert.equal(book.entries["bob/test/api"], undefined)
   assert.deepEqual(Array.from(book.choices), [code.agent, qa.agent, peer])
   const group = book.groups[0]
@@ -76,8 +77,15 @@ test("search reveals collapsed groups and setup is offered only without a sender
   assert.equal(rows.find(r => r.ns === "default").collapsed, true)
   assert.deepEqual(Array.from(rows.filter(r => r.connect), r => r.ns), ["cloud","constructor"])
   assert.equal(model.listing(book.groups, " MARKET ", {shop:true})[1].agent, code.agent)
-  assert.equal(model.listing(book.groups, "default", {})[1].label, "other")
+  assert.equal(model.listing(book.groups, "default", {})[1].agent, "alice/other")
   assert.equal(model.listing(book.groups, "missing", {}).length, 0)
+})
+
+test("the directory shows the full address even with a single owner and repeated names", () => {
+  const agents = [local("alice/shop/code"), local("alice/lab/code")]
+  const rows = model.listing(model.directory(agents, {}).groups, "code", {})
+  assert.deepEqual(Array.from(rows.filter(r => r.agent), r => r.agent), ["alice/shop/code", "alice/lab/code"])
+  assert.match(read("AgentRow.qml"), /^\s*text: item\.entry\.agent$/m)
 })
 
 test("only automatic origins fold, independently per namespace, and search reveals them", () => {

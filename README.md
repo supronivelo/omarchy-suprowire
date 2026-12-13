@@ -38,7 +38,8 @@ To place the widget next to Agents on a standard bar, run
    Each namespace keeps **Automatic senders** collapsed by default.
    These addresses were created on demand when sending a message. Chats
    you connected yourself stay in the main list, even with generated names.
-   Hover over a chat to see if its original name was generated.
+   Each row shows the full address. Hover for the client, project and
+   an indication of whether SuproWire generated the original name.
    The counts include both groups. Search reveals hidden matches.
    Search across groups by address, client, project or namespace. Right-click
    the icon to focus search. Use ↑ and ↓ to select a result and Enter to open it.

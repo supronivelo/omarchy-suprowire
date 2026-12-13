@@ -52,11 +52,10 @@ function directory(agents, routes) {
   const entries = Object.create(null)
   const choices = []
   function add(row) {
-    const parts = row.agent.split("/")
     const ns = namespaceOf(row.agent)
     let group = byNamespace[ns]
     if (!group) {
-      group = { ns, people:[], senders:0, online:0, total:0, owner:parts[0], multiple:false }
+      group = { ns, people:[], senders:0, online:0, total:0 }
       byNamespace[ns] = group
       groups.push(group)
     }
@@ -64,9 +63,8 @@ function directory(agents, routes) {
       group.total++
       if (connected(row)) group.online++
       if (senderKey(row)) group.senders++
-      if (parts[0] !== group.owner) group.multiple = true
     }
-    const entry = { row, ns, sources:[], agent:row.agent, owner:parts[0], name:parts[parts.length-1] }
+    const entry = { row, ns, sources:[], agent:row.agent }
     group.people.push(entry)
     entries[row.agent] = entry
     return entry
@@ -87,8 +85,8 @@ function directory(agents, routes) {
   for (const group of groups) {
     for (const person of group.people) {
       if (person.sources.length) choices.push(person.agent)
-      person.label = person.row.team || group.multiple ? person.owner + "/" + person.name : person.name
-      person.search = [person.agent, person.label, group.ns, person.row.project,
+      const short = person.agent.replace(/\/[^/]+\//, "/")
+      person.search = [person.agent, short, group.ns, person.row.project,
         person.row.client === "claude" ? "claude code" : person.row.client].join(" ").toLowerCase()
     }
   }

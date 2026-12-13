@@ -16,8 +16,7 @@ Rectangle {
   readonly property string client: row.client === "codex" ? "Codex" : row.client === "claude" ? "Claude Code" : ""
   readonly property string project: Model.clean(row.project)
   readonly property string detail: row.team ? strings.t("team")
-    : project && project !== entry.ns ? project
-    : client.toLowerCase().split(" ")[0] === entry.name ? "" : client
+    : [client, project].filter(Boolean).join(" · ")
   implicitHeight: Style.space(34)
   radius: Style.cornerRadius
   color: canPick && (hover.hovered || highlighted) ? Style.hoverFillFor(app.ink, app.accent) : "transparent"
@@ -33,23 +32,15 @@ Rectangle {
       font.pixelSize: Style.font.iconLarge
     }
     Plain {
-      text: item.entry.label
-      Layout.maximumWidth: parent.width * (detailText.visible ? 0.43 : 0.57)
+      text: item.entry.agent
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
       elide: Text.ElideMiddle
       font.bold: item.canPick
     }
     Plain {
-      id: detailText
-      visible: text !== ""
-      text: item.detail
-      Layout.fillWidth: true
-      Layout.preferredWidth: 1
-      color: item.app.muted
-      font.pixelSize: Style.font.bodySmall
-    }
-    Item { visible: !detailText.visible; Layout.fillWidth: true }
-    Plain {
       visible: !item.row.team
+      Layout.minimumWidth: implicitWidth
       font.pixelSize: Style.font.bodySmall
       text: (Model.connected(item.row) ? "● " : "○ ") + item.strings.t("state." + Model.status(item.row))
       color: Model.ready(item.row) ? item.app.wireMint
@@ -70,6 +61,7 @@ Rectangle {
     delay: 600
     contentItem: Plain {
       text: item.entry.agent
+        + (item.detail ? "\n" + item.detail : "")
         + (item.row.creation_type === "generated" ? "\n" + item.strings.t("generatedName") : "")
         + (item.canPick ? "" : "\n" + item.strings.t("noRoute"))
       font.pixelSize: Style.font.bodySmall
