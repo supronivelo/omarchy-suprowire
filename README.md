@@ -1,10 +1,12 @@
-# SuproWire for Omarchy
+# <img src="assets/suprowire.png" width="36" alt=""> SuproWire for Omarchy
 
 See which of your coding agents are connected. Send a question, selected
 text or a screen region to a Codex or Claude Code chat without leaving
 the app you're in. Replies go to the main chat of the sender you choose.
 
 <img src="preview.png" width="47%" alt="SuproWire connections and team contacts"> <img src="docs/send.png" width="49%" alt="Send to Agent with a selected test failure">
+
+[View the panel in a light theme](docs/light.png)
 
 ## Requirements
 
@@ -32,15 +34,15 @@ To place the widget next to Agents on a standard bar, run
 
 ## Send to Agent
 
-1. Left-click **⇄** to see your addresses. The count shows connected
+1. Left-click the **SuproWire** icon to see your addresses. The count shows connected
    receivers, including those accepting replies only, out of all your
-   listed addresses. **Ready** means SuproWire also verified the local
-   path into a chat. **Connected** alone cannot confirm handoff.
+   listed addresses. **Ready** (mint) means SuproWire also verified the
+   local path into a chat. **Connected** (blue) alone cannot confirm handoff.
 2. Check **Send from**. The plugin initially prefers a ready local main
    chat. The menu shows team contacts available to the selected sender.
    SuproWire does not expose teammates' presence. A chevron marks each
    available destination. Use the arrow keys and Enter, click a row,
-   or right-click **⇄** to search.
+   or right-click the SuproWire icon to search.
 3. Type a message. **Selection** and **Clipboard** append text to the
    editable draft. **Screen region** hides the panel while you select
    a rectangle, then displays a preview. Remove it with ×. Regions travel

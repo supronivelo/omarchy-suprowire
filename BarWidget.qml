@@ -38,6 +38,10 @@ Ui.BarWidget {
   readonly property color ink: Commons.Color.popups.text
   readonly property color muted: Qt.alpha(ink, 0.77)
   readonly property color accent: Commons.Color.accent
+  // Use darker variants of the two speech bubbles on light panels.
+  readonly property bool lightPanel: Util.luminance(Commons.Color.popups.background) > 0.3
+  readonly property color wireBlue: lightPanel ? "#265cfa" : "#709bff"
+  readonly property color wireMint: lightPanel ? "#00765f" : "#5deec6"
   readonly property var senders: agents.filter(function(a) { return Model.senderKey(a) !== "" })
   readonly property var senderRow: Model.find(senders, sender)
   readonly property string senderRef: Model.senderKey(senderRow)
@@ -286,9 +290,41 @@ Ui.BarWidget {
     anchors.fill: parent
     bar: root.bar
     active: !!root.problem || root.unavailable || root.receipt === "uncertain"
-    text: "⇄" + (root.vertical || !root.setting("showCount",true) ? ""
-      : root.problem ? " !" : root.loaded ? " " + root.ratio : " …")
+    labelVisible: false
+    hasVisualContent: true
+    fixedWidth: root.vertical ? -1 : Math.max(Style.bar.iconSlot, markRow.implicitWidth + Style.space(10))
+    fixedHeight: root.vertical ? Style.bar.iconSlot : -1
     tooltipText: strings.t("tooltip").arg(root.loaded && !root.problem ? root.ratio : "—")
+
+    Row {
+      id: markRow
+      anchors.centerIn: parent
+      spacing: Style.space(5)
+      scale: button.pressScale
+      WireMark {
+        size: Math.max(1, Math.min(root.barSize - Style.space(4), Style.space(22)))
+        anchors.verticalCenter: parent.verticalCenter
+        Rectangle {
+          visible: button.active && !countLabel.visible
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          width: Style.space(7)
+          height: width
+          radius: width / 2
+          color: button.activeColor
+        }
+      }
+      Plain {
+        id: countLabel
+        visible: !root.vertical && root.setting("showCount", true)
+        anchors.verticalCenter: parent.verticalCenter
+        text: root.problem ? "!" : root.loaded ? root.ratio : "…"
+        color: button.active ? button.activeColor : button.foreground
+        font.family: button.fontFamily
+        font.pixelSize: button.fontSize
+        renderType: Text.NativeRendering
+      }
+    }
     onPressed: function(b) {
       if (b === Qt.RightButton) root.compose()
       else if (b === Qt.MiddleButton) root.refresh()
@@ -355,11 +391,28 @@ Ui.BarWidget {
               tooltipText: strings.t("back")
               onClicked: root.back()
             }
-            Plain {
+            WireMark {
+              size: Style.space(32)
+              Layout.preferredWidth: size
+              Layout.preferredHeight: size
+              Layout.rightMargin: Style.space(3)
+            }
+            ColumnLayout {
               Layout.fillWidth: true
-              text: root.composing ? strings.t("sendTo") : "⇄  SuproWire"
-              font.pixelSize: Style.font.heading
-              font.bold: true
+              spacing: 0
+              Plain {
+                Layout.fillWidth: true
+                text: "SuproWire"
+                font.pixelSize: Style.font.heading
+                font.bold: true
+              }
+              Plain {
+                visible: root.composing
+                Layout.fillWidth: true
+                text: strings.t("sendTo")
+                color: root.muted
+                font.pixelSize: Style.font.bodySmall
+              }
             }
             Plain {
               visible: !root.composing && root.loaded && !root.problem
@@ -417,7 +470,8 @@ Ui.BarWidget {
               Layout.fillWidth: true
               text: root.receipt ? strings.t("receipt." + root.receipt).arg(root.lastTarget) : ""
               wrapMode: Text.WrapAnywhere
-              color: root.receipt === "uncertain" ? Commons.Color.warning : root.accent
+              color: root.receipt === "uncertain" ? Commons.Color.warning
+                : root.receipt === "read" || root.receipt === "replied" ? root.wireMint : root.wireBlue
             }
             Action {
               text: "×"
@@ -441,6 +495,8 @@ Ui.BarWidget {
               required property var modelData
               row: modelData
               strings: stringsRef
+              readyColor: root.wireMint
+              connectedColor: root.wireBlue
               width: ListView.view.width
               canPick: root.choices.indexOf(modelData.agent) >= 0
               highlighted: people.currentIndex === index

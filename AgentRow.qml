@@ -12,6 +12,8 @@ Column {
   required property bool canPick
   required property bool isSender
   required property bool highlighted
+  required property color readyColor
+  required property color connectedColor
   signal picked()
   readonly property color ink: Commons.Color.popups.text
   readonly property color muted: Qt.alpha(ink, 0.75)
@@ -66,7 +68,8 @@ Column {
         visible: !item.row.team
         font.pixelSize: Style.font.bodySmall
         text: (Model.connected(item.row) ? "● " : "○ ") + item.strings.t("state." + Model.status(item.row))
-        color: Model.ready(item.row) ? Commons.Color.accent
+        color: Model.ready(item.row) ? item.readyColor
+          : Model.connected(item.row) ? item.connectedColor
           : item.row.state === "uncertain" ? Commons.Color.warning : item.muted
       }
       Plain {
