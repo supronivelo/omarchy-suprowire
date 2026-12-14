@@ -27,7 +27,7 @@
   "state.desktop_blocked": "Claude odmítl výzvu",
   "state.missing_codex": "Chybí Codex CLI",
   "state.codex_unavailable": "Codex není dostupný",
-  "state.unavailable": "Server neposkytl stav tohoto agenta.",
+  "state.unavailable": "Stav připojení se nepodařilo zjistit",
   "state.online": "Online",
   "state.paused": "Pozastaveno",
   "state.uncertain": "Zkontroluj chat",

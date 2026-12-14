@@ -41,6 +41,12 @@ Rectangle {
       font.bold: item.canPick
     }
     Plain {
+      visible: item.diagnostic === "desktop_blocked"
+      text: "⚠"
+      color: Commons.Color.warning
+      font.pixelSize: Style.font.iconLarge
+    }
+    Plain {
       Layout.minimumWidth: implicitWidth
       font.pixelSize: Style.font.bodySmall
       text: (item.connection === "paused" ? "󰏤 " : item.connection === "unknown" ? "? "

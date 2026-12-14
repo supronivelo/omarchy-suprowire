@@ -19,7 +19,10 @@ test("online includes verified, unverified and replies-only connections", () => 
     assert.equal(model.status(row), "online")
     assert.equal(model.statusDetail(row), "unverified")
   }
-  assert.equal(model.statusDetail({local:true, state:"online", route:"desktop_blocked"}), "desktop_blocked")
+  const blocked = {local:true, state:"online", route:"desktop_blocked"}
+  assert.equal(model.status(blocked), "online")
+  assert.equal(model.statusDetail(blocked), "desktop_blocked")
+  assert.match(read("AgentRow.qml"), /visible: item\.diagnostic === "desktop_blocked"/)
   assert.equal(model.statusDetail({local:false, state:"online"}), "")
   assert.equal(model.status({state:"replies_only"}), "online")
   assert.equal(model.statusDetail({state:"replies_only"}), "replies_only")
@@ -100,9 +103,22 @@ test("offline and unknown contacts stay selectable and a refresh clears old pres
     assert.equal(model.status(contact), expected)
     assert.equal(model.statusDetail(contact), expected === "unknown" ? "unavailable" : "")
     assert.deepEqual(Array.from(book.choices), [peer])
-    assert.deepEqual([book.online, book.total], [expected === "online" ? 2 : 1, 2])
+    const counts = [expected === "online" ? 2 : 1, expected === "unknown" ? 1 : 2]
+    assert.deepEqual([book.online, book.total], counts)
+    assert.deepEqual([book.groups[0].online, book.groups[0].total], counts)
     assert.equal(book.groups[0].senders, 1)
   }
+})
+
+test("unknown team status does not reduce the connected ratio on older servers", () => {
+  const routes = {[ref(code)]:[qa.agent, peer, "bob/shop/ios", "bob/shop/web"]}
+  const book = model.directory([code, qa], routes)
+  assert.equal(book.groups[0].people.length, 5)
+  assert.deepEqual([book.online, book.total], [2, 2])
+  const header = model.listing(book.groups, "", {})[0]
+  assert.deepEqual([header.online, header.total], [2, 2])
+  const mixed = model.directory([code, qa], routes, {[peer]:"online", "bob/shop/ios":"offline"})
+  assert.deepEqual([mixed.online, mixed.total], [3, 4])
 })
 
 test("last valid pairing then preferred ready sender, ties require a choice", () => {

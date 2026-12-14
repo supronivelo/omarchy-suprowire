@@ -27,7 +27,7 @@
   "state.desktop_blocked": "Claude declined the prompt",
   "state.missing_codex": "Codex CLI missing",
   "state.codex_unavailable": "Codex unavailable",
-  "state.unavailable": "The server did not report this agent’s status.",
+  "state.unavailable": "Connection status unavailable",
   "state.online": "Online",
   "state.paused": "Paused",
   "state.uncertain": "Check chat",
