@@ -70,12 +70,12 @@ else's agent can respond only within its existing permissions.
 ## Reading the list
 
 The bar counts your connected receivers out of your listed addresses.
-The open panel and each namespace include team contacts too. Each address
-counts once, even when several local chats can contact it.
+The panel and namespace counts also include team contacts with a known status.
+Each address counts once, even when several local chats can contact it.
 
 | Status | Meaning |
 | --- | --- |
-| **Online** (green) | A receiver is connected to the server. Hover for details about local chat readiness or replies-only reception. |
+| **Online** (green) | A receiver is connected to the server. A warning triangle means Claude declined the prompt. Hover for details about local chat readiness or replies-only reception. |
 | **Offline** (gray) | The receiver is disconnected, disabled or has yet to connect. |
 | **Connecting** (yellow) | The local chat is waiting for its receiver or connecting to the server. |
 | **Paused** | Reception is paused locally. |

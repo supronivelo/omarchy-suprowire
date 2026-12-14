@@ -72,7 +72,8 @@ function directory(agents, routes, presence) {
       byNamespace[ns] = group
       groups.push(group)
     }
-    group.total++
+    // Older servers can list a contact without reporting its connection.
+    if (!row.team || row.state !== "unknown") group.total++
     if (connected(row)) group.online++
     if (senderKey(row)) group.senders++
     const entry = { row, ns, sources:[], agent:row.agent }
@@ -80,13 +81,13 @@ function directory(agents, routes, presence) {
     entries[row.agent] = entry
     return entry
   }
-  // Prefer the richer status from our own receiver even when it is also a contact.
   for (const row of agents) if (row && address(row.agent) && !entries[row.agent]) add(row)
   for (const row of agents) {
     const key = senderKey(row)
     if (!key || !routes) continue
     for (const target of allowed(routes[key], row.agent)) {
       const state = presence && presence[target]
+      // Preserve the richer status of our own receiver when it is also a contact.
       const entry = entries[target] || add({agent:target, team:true,
         state:state === "online" || state === "offline" ? state : "unknown"})
       if (entry.sources.indexOf(row.agent) < 0) entry.sources.push(row.agent)
