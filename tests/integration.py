@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from uuid import uuid4
 
@@ -96,6 +97,9 @@ class Integration(unittest.TestCase):
         self.assertEqual(set(routes), set(keys.values()))
         self.assertCountEqual(routes[keys["alice/team/code"]], ["alice/team/review", "bob/team/qa"])
         self.assertEqual(routes[keys["alice/studio/code"]], ["alice/studio/review"])
+        self.assertEqual(directory["presence"], {
+            "alice/team/review": "offline", "bob/team/qa": "offline", "alice/studio/review": "offline",
+        })
 
         # A missing sender profile must not suppress healthy routes or leak stale ones.
         (self.root / "studio-code").unlink()
@@ -103,6 +107,34 @@ class Integration(unittest.TestCase):
         self.assertIs(partial["partial"], True)
         team = keys["alice/team/code"]
         self.assertEqual(partial["routes"], {team: routes[team]})
+        self.assertNotIn("alice/studio/review", partial["presence"])
+
+    def test_teammate_presence_follows_remote_receiver(self):
+        # Keep Bob's receiver out of Alice's local pairing ledger.
+        remote = dict(SUPROWIRE_STATE_DIR=self.root / "bob-state", CLAUDE_CODE_SESSION_ID=str(uuid4()))
+        self.cli("bob", "register", "remote", "--out", "remote", "--visibility", "namespace", **remote)
+        self.cli("remote", "connect", **remote)
+
+        def wait_for(expected):
+            deadline = time.monotonic() + 10
+            while True:
+                listing = self.plugin("directory")
+                self.assertNotIn("bob/team/private", listing["presence"])
+                self.assertFalse(any(row["agent"] == "bob/team/remote" for row in listing["agents"]))
+                actual = listing["presence"].get("bob/team/remote")
+                if actual == expected or time.monotonic() >= deadline:
+                    self.assertEqual(actual, expected)
+                    return
+                time.sleep(0.1)
+
+        wait_for("offline")
+        with subprocess.Popen(["suprowire", "monitor"], cwd=self.root, env={**self.env, **remote},
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) as receiver:
+            try:
+                wait_for("online")
+            finally:
+                receiver.kill()
+        wait_for("offline")
 
     def test_round_trip(self):
         rows = {r["agent"]: r for r in self.plugin("status")["agents"]}

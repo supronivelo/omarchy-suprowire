@@ -17,6 +17,8 @@ Rectangle {
   readonly property string project: Model.clean(row.project)
   readonly property string detail: row.team ? strings.t("team")
     : [client, project].filter(Boolean).join(" · ")
+  readonly property string connection: Model.status(row)
+  readonly property string diagnostic: Model.statusDetail(row)
   implicitHeight: Style.space(34)
   radius: Style.cornerRadius
   color: canPick && (hover.hovered || highlighted) ? Style.hoverFillFor(app.ink, app.accent) : "transparent"
@@ -39,13 +41,13 @@ Rectangle {
       font.bold: item.canPick
     }
     Plain {
-      visible: !item.row.team
       Layout.minimumWidth: implicitWidth
       font.pixelSize: Style.font.bodySmall
-      text: (Model.connected(item.row) ? "● " : "○ ") + item.strings.t("state." + Model.status(item.row))
-      color: Model.ready(item.row) ? item.app.wireMint
-        : Model.connected(item.row) ? item.app.wireBlue
-        : item.row.state === "uncertain" ? Commons.Color.warning : item.app.muted
+      text: (item.connection === "paused" ? "󰏤 " : item.connection === "unknown" ? "? "
+        : item.connection === "offline" ? "○ " : "● ") + item.strings.t("state." + item.connection)
+      color: item.connection === "online" ? item.app.wireMint
+        : item.connection === "connecting" || item.row.state === "uncertain" ? Commons.Color.warning
+        : item.app.muted
     }
     Plain {
       text: item.canPick ? "›" : " "
@@ -62,6 +64,7 @@ Rectangle {
     contentItem: Plain {
       text: item.entry.agent
         + (item.detail ? "\n" + item.detail : "")
+        + (item.diagnostic ? "\n" + item.strings.t("state." + item.diagnostic) : "")
         + (item.row.creation_type === "generated" ? "\n" + item.strings.t("generatedName") : "")
         + (item.canPick ? "" : "\n" + item.strings.t("noRoute"))
       font.pixelSize: Style.font.bodySmall

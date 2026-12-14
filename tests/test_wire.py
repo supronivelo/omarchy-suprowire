@@ -145,14 +145,34 @@ else:
         self.assertEqual(status["agents"], result["agents"])
         self.assertEqual(status["unavailable"], result["unavailable"])
         self.assertEqual(result["routes"], {self.ref: [PEER], ref: []})
+        self.assertEqual(result["presence"], {})  # Legacy server
         self.assertFalse(result["partial"])
         self.assertNotIn(str(self.root), str(result))
 
+    def test_presence_is_limited_to_verified_contacts_and_known_states(self):
+        second = dict(IDENTITY, agent="alice/shop/review", agent_id=12, contacts=[
+            dict(agent=PEER, state="online", client="secret"),
+            dict(agent="bob/shop/qa", state="offline"),
+            dict(agent="bob/shop/unknown", state="<img src=x>"),
+            dict(agent="bob/shop/malformed", state=["online"]),
+        ])
+        ref = self.fake_directory(f"print({json.dumps(second)!r})")
+        result = self.invoke("directory")
+        self.assertFalse(result["partial"])
+        self.assertEqual(result["presence"], {PEER: "online", "bob/shop/qa": "offline"})
+        self.assertEqual(result["routes"][ref], [c["agent"] for c in second["contacts"]])
+        self.assertEqual(self.invoke("contacts", ref)["contacts"], result["routes"][ref])
+        self.assertNotIn("secret", str(result))
+        self.assertNotIn("<img", str(result))
+        self.assertNotIn("presence", self.invoke("status"))
+
     def test_directory_profile_failure_is_local(self):
         # A good identity under the wrong profile must not be used by that sender.
-        self.fake_directory(f"print({json.dumps(IDENTITY)!r})")
+        wrong = dict(IDENTITY, contacts=[dict(agent=PEER, state="online")])
+        self.fake_directory(f"print({json.dumps(wrong)!r})")
         result = self.invoke("directory")
         self.assertTrue(result["partial"])
+        self.assertEqual(result["presence"], {})
         self.assertEqual(result["routes"], {self.ref: [PEER]})
 
     def test_directory_deadline_and_reaping(self):
@@ -173,13 +193,14 @@ else:
         summary = dict(agents=[dict(agent=a, sender=True) for a in mains], unavailable=0)
         targets = ["b" * 32 + "/shop/" + f"worker{i:026}" for i in range(wire.MAX_ROWS)]
         with (patch.object(wire, "snapshot", return_value=(summary, mains)),
-              patch.object(wire, "contacts", return_value=targets) as lookup):
+              patch.object(wire, "contacts", return_value=dict.fromkeys(targets, "online")) as lookup):
             result = wire.directory()
         self.assertTrue(result["partial"])
         self.assertEqual(lookup.call_count, wire.DIRECTORY_PROFILES)
         self.assertLess(len(json.dumps(dict(ok=True, **result), separators=(",", ":"))), 1048576)
         self.assertGreater(len(result["routes"]), 0)
         self.assertLess(len(result["routes"]), wire.DIRECTORY_PROFILES)
+        self.assertEqual(result["presence"], dict.fromkeys(targets, "online"))
         for route in result["routes"].values():
             self.assertEqual(route, targets)
 
@@ -190,7 +211,7 @@ else:
         def lookup(main, *, timeout):
             threads.add(threading.get_ident())
             barrier.wait()
-            return []
+            return {}
 
         mains = {f"alice/shop/s{i}": dict(agent=f"alice/shop/s{i}", pin="f" * 64)
                  for i in range(wire.DIRECTORY_WORKERS * 2)}

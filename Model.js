@@ -23,10 +23,24 @@ function connected(row) {
 }
 
 function status(row) {
-  if (ready(row)) return "ready"
-  const states = ["online", "replies_only", "paused", "off", "disabled", "offline",
-                  "registered", "connecting", "reconnecting", "waiting", "uncertain"]
-  return states.indexOf(row.state) >= 0 ? row.state : "unknown"
+  if (connected(row)) return "online"
+  if (row.state === "paused") return "paused"
+  if (["connecting", "reconnecting", "waiting"].includes(row.state)) return "connecting"
+  if (["offline", "off", "disabled", "registered", "missing_codex", "codex_unavailable"].includes(row.state))
+    return "offline"
+  return "unknown"
+}
+
+// Keep the receiver's diagnostic state separate from the connection label.
+function statusDetail(row) {
+  if (row.team) return row.state === "unknown" ? "unavailable" : ""
+  if (row.local && row.state === "online") {
+    if (row.route === "desktop_blocked") return "desktop_blocked"
+    return ready(row) ? "ready" : "unverified"
+  }
+  const details = ["replies_only", "off", "disabled", "registered", "reconnecting", "waiting",
+                   "uncertain", "missing_codex", "codex_unavailable"]
+  return details.includes(row.state) ? row.state : ""
 }
 
 function senderKey(row) {
@@ -44,9 +58,8 @@ function allowed(contacts, sender) {
   }) : []
 }
 
-// Invert only verified contact lists for the exact local pairing. Team presence
-// is unknown, so only owned agents contribute to each namespace's count.
-function directory(agents, routes) {
+// Presence describes an existing contact. It can never create a route.
+function directory(agents, routes, presence) {
   const groups = []
   const byNamespace = Object.create(null)
   const entries = Object.create(null)
@@ -59,22 +72,23 @@ function directory(agents, routes) {
       byNamespace[ns] = group
       groups.push(group)
     }
-    if (!row.team) {
-      group.total++
-      if (connected(row)) group.online++
-      if (senderKey(row)) group.senders++
-    }
+    group.total++
+    if (connected(row)) group.online++
+    if (senderKey(row)) group.senders++
     const entry = { row, ns, sources:[], agent:row.agent }
     group.people.push(entry)
     entries[row.agent] = entry
     return entry
   }
-  for (const row of agents) if (row && address(row.agent)) add(row)
+  // Prefer the richer status from our own receiver even when it is also a contact.
+  for (const row of agents) if (row && address(row.agent) && !entries[row.agent]) add(row)
   for (const row of agents) {
     const key = senderKey(row)
     if (!key || !routes) continue
     for (const target of allowed(routes[key], row.agent)) {
-      const entry = entries[target] || add({agent:target, team:true})
+      const state = presence && presence[target]
+      const entry = entries[target] || add({agent:target, team:true,
+        state:state === "online" || state === "offline" ? state : "unknown"})
       if (entry.sources.indexOf(row.agent) < 0) entry.sources.push(row.agent)
     }
   }
@@ -82,7 +96,10 @@ function directory(agents, routes) {
     return Number(b.senders > 0) - Number(a.senders > 0)
       || Number(b.online > 0) - Number(a.online > 0)
   })
+  let online = 0, total = 0
   for (const group of groups) {
+    online += group.online
+    total += group.total
     for (const person of group.people) {
       if (person.sources.length) choices.push(person.agent)
       const short = person.agent.replace(/\/[^/]+\//, "/")
@@ -90,7 +107,7 @@ function directory(agents, routes) {
         person.row.client === "claude" ? "claude code" : person.row.client].join(" ").toLowerCase()
     }
   }
-  return {groups, entries, choices}
+  return {groups, entries, choices, online, total}
 }
 
 function listing(groups, query, folded) {

@@ -29,7 +29,7 @@ Ui.BarWidget {
   property string sender: ""
   property string recipient: ""
   property var agents: []
-  property var routes: ({})
+  property var contacts: ({})
   property var remembered: ({})
   property string receipt: ""
   property string lastTarget: ""
@@ -44,19 +44,19 @@ Ui.BarWidget {
   readonly property bool lightPanel: Util.luminance(Commons.Color.popups.background) > 0.3
   readonly property color wireBlue: lightPanel ? "#265cfa" : "#709bff"
   readonly property color wireMint: lightPanel ? "#00765f" : "#5deec6"
-  readonly property var book: Model.directory(agents, routes)
+  readonly property var book: Model.directory(agents, contacts.routes, contacts.presence)
   readonly property var choices: book.choices
   readonly property var sources: book.entries[recipient] ? book.entries[recipient].sources : []
   readonly property string senderRef: sources.indexOf(sender) >= 0 ? Model.senderKey(Model.find(agents, sender)) : ""
-  readonly property int online: agents.filter(Model.connected).length
-  readonly property string ratio: I18n.formatNumber(online) + "/" + I18n.formatNumber(agents.length)
+  // The bar tracks our receivers even with the directory closed.
+  readonly property string ownRatio: I18n.formatNumber(agents.filter(Model.connected).length) + "/" + I18n.formatNumber(agents.length)
   readonly property int period: Math.max(0, Math.min(3600, Number(setting("refreshSeconds", 60)) || 0))
   readonly property bool locked: !!bar && bar.sessionLocked === true
   readonly property bool busy: sendJob.running || grab.running || snipping
   readonly property bool canSend: composing && opened && !locked && !busy && senderRef !== ""
     && choices.indexOf(recipient) >= 0 && (editor.message.trim().length > 0 || editor.token !== "")
     && editor.message.length <= 16000
-  readonly property var recipientRow: Model.find(agents, recipient)
+  readonly property var recipientRow: book.entries[recipient] ? book.entries[recipient].row : null
 
   function open() {
     if (locked || opened) return
@@ -72,7 +72,7 @@ Ui.BarWidget {
     opened = false
     pairing = ""
     if (!sendJob.running) clearDraft()
-    routes = ({})
+    contacts = ({})
     remembered = ({})
     directory.reset()
   }
@@ -208,7 +208,7 @@ Ui.BarWidget {
       root.unavailable = data.unavailable > 0 || (root.opened && !!data.partial)
       root.agents = data.ok && Array.isArray(data.agents)
         ? data.agents.filter(function(row){return row && Model.address(row.agent)}) : []
-      root.routes = root.opened && data.ok && data.routes ? data.routes : ({})
+      root.contacts = root.opened && data.ok ? {routes:data.routes, presence:data.presence} : ({})
       root.remembered = root.opened && data.ok && data.remembered ? data.remembered : ({})
     }
   }
@@ -287,7 +287,7 @@ Ui.BarWidget {
     hasVisualContent: true
     fixedWidth: root.vertical ? -1 : Math.max(Style.bar.iconSlot, markRow.implicitWidth + Style.space(10))
     fixedHeight: root.vertical ? Style.bar.iconSlot : -1
-    tooltipText: strings.t("tooltip").arg(root.loaded && !root.problem ? root.ratio : "—")
+    tooltipText: strings.t("tooltip").arg(root.loaded && !root.problem ? root.ownRatio : "—")
 
     Row {
       id: markRow
@@ -311,7 +311,7 @@ Ui.BarWidget {
         id: countLabel
         visible: !root.vertical && root.setting("showCount", true)
         anchors.verticalCenter: parent.verticalCenter
-        text: root.problem ? "!" : root.loaded ? root.ratio : "…"
+        text: root.problem ? "!" : root.loaded ? root.ownRatio : "…"
         color: button.active ? button.activeColor : button.foreground
         font.family: button.fontFamily
         font.pixelSize: button.fontSize
@@ -398,7 +398,7 @@ Ui.BarWidget {
             Plain {
               visible: root.overview && root.loaded && !root.problem
               color: root.muted
-              text: root.ratio
+              text: I18n.formatNumber(root.book.online) + "/" + I18n.formatNumber(root.book.total)
             }
             Action {
               visible: root.overview

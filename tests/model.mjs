@@ -7,14 +7,40 @@ const read = file => readFileSync(new URL("../" + file, import.meta.url), "utf8"
 const model = vm.createContext({})
 vm.runInContext(read("Model.js"), model)
 
-test("only verified local routes appear ready", () => {
+test("online includes verified, unverified and replies-only connections", () => {
   for (const route of ["queue_ready", "desktop_ready"]) {
-    assert.equal(model.status({state:"online", route}), "ready")
+    const row = {local:true, state:"online", route}
+    assert.equal(model.status(row), "online")
+    assert.equal(model.statusDetail(row), "ready")
     assert.equal(model.status({state:"paused", route}), "paused")
   }
-  assert.equal(model.status({state:"online", route:"monitor_unverified"}), "online")
-  assert.equal(model.status({state:"<img src=x>"}), "unknown")
+  for (const route of ["monitor_unverified", "queue_unverified", "unverified"]) {
+    const row = {local:true, state:"online", route}
+    assert.equal(model.status(row), "online")
+    assert.equal(model.statusDetail(row), "unverified")
+  }
+  assert.equal(model.statusDetail({local:true, state:"online", route:"desktop_blocked"}), "desktop_blocked")
+  assert.equal(model.statusDetail({local:false, state:"online"}), "")
+  assert.equal(model.status({state:"replies_only"}), "online")
+  assert.equal(model.statusDetail({state:"replies_only"}), "replies_only")
   assert.equal(model.connected({state:"replies_only"}), true)
+})
+
+test("simplified labels retain diagnostic details and never echo untrusted state", () => {
+  for (const state of ["off", "disabled", "registered", "missing_codex", "codex_unavailable", "offline"]) {
+    assert.equal(model.status({state}), "offline")
+    assert.equal(model.statusDetail({state}), state === "offline" ? "" : state)
+  }
+  for (const state of ["connecting", "reconnecting", "waiting"]) {
+    assert.equal(model.status({state}), "connecting")
+    assert.equal(model.statusDetail({state}), state === "connecting" ? "" : state)
+  }
+  assert.equal(model.status({state:"uncertain"}), "unknown")
+  assert.equal(model.statusDetail({state:"uncertain"}), "uncertain")
+  for (const state of [null, "<img src=x>", "constructor", "__proto__"]) {
+    assert.equal(model.status({state}), "unknown")
+    assert.equal(model.statusDetail({state}), "")
+  }
 })
 
 test("senders cannot address themselves or cross namespaces", () => {
@@ -35,24 +61,48 @@ const qa = local("alice/shop/qa")
 const peer = "bob/shop/api"
 const ref = row => model.senderKey(row)
 
-test("one team row combines verified routes and does not inflate agent counts", () => {
+test("contacts count once per address, with local status preferred and no new routes from presence", () => {
   const other = local("alice/test/code")
   const stale = ref({...other, pin:"b".repeat(64)})
   const book = model.directory([code, qa, other], {
     [ref(code)]:[peer, peer, code.agent, qa.agent, other.agent],
     [ref(qa)]:[peer, code.agent],
     [stale]:["bob/test/api"]
-  })
+  }, {[peer]:"online", [qa.agent]:"offline", "bob/test/api":"online", "bob/shop/secret":"online"})
   assert.deepEqual(Array.from(book.entries[peer].sources), [code.agent, qa.agent])
   assert.deepEqual(Array.from(book.entries[qa.agent].sources), [code.agent])
   assert.equal(book.entries[peer].agent, "bob/shop/api")
+  assert.equal(model.status(book.entries[peer].row), "online")
+  assert.equal(model.statusDetail(book.entries[peer].row), "")
+  assert.equal(book.entries[qa.agent].row, qa)
   assert.equal(model.listing(book.groups, "bob/api", {})[1].agent, peer)
   assert.equal(book.entries["bob/test/api"], undefined)
+  assert.equal(book.entries["bob/shop/secret"], undefined)
   assert.deepEqual(Array.from(book.choices), [code.agent, qa.agent, peer])
   const group = book.groups[0]
-  assert.equal(group.online, 2)
-  assert.equal(group.total, 2)
+  assert.deepEqual([group.online, group.total], [3, 3])
+  assert.deepEqual([book.online, book.total], [4, 4])
   assert.equal(group.people.length, 3)
+})
+
+test("offline and unknown contacts stay selectable and a refresh clears old presence", () => {
+  const routes = {[ref(code)]:[peer]}
+  for (const [presence, expected] of [
+    [{[peer]:"online"}, "online"],
+    [{[peer]:"offline"}, "offline"],
+    [undefined, "unknown"],
+    [{}, "unknown"],
+    [{[peer]:"replies_only"}, "unknown"],
+    [{[peer]:"<img src=x>"}, "unknown"]
+  ]) {
+    const book = model.directory([code], routes, presence)
+    const contact = book.entries[peer].row
+    assert.equal(model.status(contact), expected)
+    assert.equal(model.statusDetail(contact), expected === "unknown" ? "unavailable" : "")
+    assert.deepEqual(Array.from(book.choices), [peer])
+    assert.deepEqual([book.online, book.total], [expected === "online" ? 2 : 1, 2])
+    assert.equal(book.groups[0].senders, 1)
+  }
 })
 
 test("last valid pairing then preferred ready sender, ties require a choice", () => {
@@ -65,6 +115,8 @@ test("last valid pairing then preferred ready sender, ties require a choice", ()
   assert.equal(model.suggest(list, [], ref(code), code.agent), "")
   const waiting = {...code, state:"waiting"}
   assert.equal(model.suggest([waiting, qa], both, "", code.agent), qa.agent)
+  const unverified = {...code, route:"unverified"}
+  assert.equal(model.suggest([unverified, qa], both, "", code.agent), qa.agent)
 })
 
 test("search reveals collapsed groups and setup is offered only without a sender", () => {

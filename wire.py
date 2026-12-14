@@ -221,12 +221,14 @@ def contacts(main, *, timeout=12):
         require(type(identity.get(field)) is type(main[field]) and identity[field] == main[field], "sender")
     rows = identity.get("contacts")
     require(isinstance(rows, list) and len(rows) <= MAX_ROWS)
-    result = []
+    result = {}
     for row in rows:
         require(isinstance(row, dict))
         target = row.get("agent")
         require(address(target) and namespace(target) == main["namespace"] and target != main["agent"])
-        result.append(target)
+        # Older servers return only the address. Missing presence never blocks a send.
+        state = row.get("state")
+        result[target] = state if state in ("online", "offline") else None
     return result
 
 
@@ -234,10 +236,10 @@ def directory():
     """Only opened panels need the contacts reachable from each local sender."""
     summary, mains = snapshot()
     senders = [mains[row["agent"]] for row in summary["agents"] if row["sender"]]
-    routes = {}
+    routes, presence = {}, {}
     partial = bool(summary["unavailable"] or None in mains.values()
                    or len(senders) > DIRECTORY_PROFILES)
-    result = dict(**summary, routes=routes, partial=False)
+    result = dict(**summary, routes=routes, presence=presence, partial=False)
     # Leave room for the envelope, sender preferences and trailing newline.
     remaining = MAX_JSON - len(json.dumps(result, separators=(",", ":"))) - 65536
     deadline = time.monotonic() + DIRECTORY_SECONDS
@@ -254,17 +256,23 @@ def directory():
     # Keep whole route lists. A verified empty list is different from a failed lookup.
     batch = senders[:DIRECTORY_PROFILES]
     with ThreadPoolExecutor(max_workers=DIRECTORY_WORKERS) as pool:
-        for main, targets in zip(batch, pool.map(lookup, batch)):
-            if targets is None:
+        for main, found in zip(batch, pool.map(lookup, batch)):
+            if found is None:
                 partial = True
                 continue
             ref = main["agent"] + "@" + main["pin"]
+            targets = list(found)
+            # Charge for each full route list, but only once per reported status.
+            added = {a: state for a, state in found.items() if state and a not in presence}
             size = len(json.dumps({ref: targets}, separators=(",", ":"))) - 2 + bool(routes)
+            if added:
+                size += len(json.dumps(added, separators=(",", ":"))) - 2 + bool(presence)
             if size > remaining:
                 partial = True
                 continue
             remaining -= size
             routes[ref] = targets
+            presence.update(added)
     result["partial"] = partial
     result["remembered"] = {
         namespace(ref): ref for ref in routes if preferences.matches(namespace(ref), ref)
@@ -327,7 +335,7 @@ def run(args):
         case ["directory"]:
             return directory()
         case ["contacts", reference]:
-            return dict(contacts=contacts(sender(reference)))
+            return dict(contacts=list(contacts(sender(reference))))
         case ["send", ref, target, key, *files] if len(files) <= 1:
             return send(ref, target, key, *files)
         case ["delivery", reference, mid]:

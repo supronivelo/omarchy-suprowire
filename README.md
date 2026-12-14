@@ -12,7 +12,7 @@ to Codex or Claude Code without leaving the app you're in.
 
 - Omarchy with its Quickshell bar, tested on 4.6.1.
 - The [SuproWire client](https://github.com/supronivelo/suprowire/releases)
-  on PATH or in `~/.local/bin`. Tested with **1.1.0** and pairing database
+  on PATH or in `~/.local/bin`. Tested with **1.2.1** and pairing database
   schema 6. Connect at least one local main chat using the
   [pairing guide](https://github.com/supronivelo/suprowire/blob/main/docs/start.md).
   SuproWire Cloud and self-hosted servers both work.
@@ -68,11 +68,22 @@ else's agent can respond only within its existing permissions.
 
 ## Reading the list
 
-The counts include your connected receivers, including replies-only ones,
-out of all your listed addresses. Team contacts are excluded because their
-presence is private. **Online** (blue) means connected to the server.
-**Ready** (mint) also means the local path into a chat was verified.
-The **›** marker shows who can receive a message from this computer.
+The bar counts your connected receivers out of your listed addresses.
+The open panel and each namespace include team contacts too. Each address
+counts once, even when several local chats can contact it.
+
+| Status | Meaning |
+| --- | --- |
+| **Online** (green) | A receiver is connected to the server. Hover for details about local chat readiness or replies-only reception. |
+| **Offline** (gray) | The receiver is disconnected, disabled or has yet to connect. |
+| **Connecting** (yellow) | The local chat is waiting for its receiver or connecting to the server. |
+| **Paused** | Reception is paused locally. |
+| **Unknown** | The status could not be verified. Older servers can omit contact status. |
+
+Team contacts see **Online** or **Offline** for each other when both
+addresses are shared in the same namespace. The server keeps client and
+local chat details out of the contact list. The **›** marker shows who
+you can message from this computer, including offline contacts.
 
 If a group has no local sender, **Connect a sender** shows a command
 for that namespace. Copy it into the Codex or Claude Code chat where you
