@@ -12,10 +12,11 @@ to Codex or Claude Code without leaving the app you're in.
 
 - Omarchy with its Quickshell bar, tested on 4.6.1.
 - The [SuproWire client](https://github.com/supronivelo/suprowire/releases)
-  on PATH or in `~/.local/bin`. Tested with **1.2.1** and pairing database
+  on PATH or in `~/.local/bin`. Tested with **1.3.0** and pairing database
   schema 6. Connect at least one local main chat using the
   [pairing guide](https://github.com/supronivelo/suprowire/blob/main/docs/start.md).
   SuproWire Cloud and self-hosted servers both work.
+  Team contact status requires SuproWire 1.3.0 or later on the server.
 - Python 3.11 or newer with SQLite support. No pip dependencies.
 - For optional text capture install `wl-clipboard`. For screen regions
   install `slurp` and `grim`. These tools are present on many Omarchy systems.
