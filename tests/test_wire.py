@@ -35,11 +35,13 @@ class WireTest(unittest.TestCase):
         self.connection.executescript("""
             PRAGMA user_version=6;
             CREATE TABLE bindings(agent, host, namespace, agent_id, namespace_id,
-                                  profile, generation, session, state);
+                                  profile, generation, session, state, origin);
+            CREATE TABLE accounts(namespace, origin);
             CREATE TABLE work_senders(generation);
         """)
-        self.connection.execute("INSERT INTO bindings VALUES (?,?,?,?,?,?,?,?,?)", (
+        self.connection.execute("INSERT INTO bindings VALUES (?,?,?,?,?,?,?,?,?,?)", (
             ME, "codex", "shop", 11, 22, str(self.profile), str(uuid4()), str(uuid4()), "waiting",
+            "https://one.test",
         ))
         self.connection.commit()
         self.ref = ME + "@" + wire.sender(ME)["pin"]
@@ -83,6 +85,51 @@ class WireTest(unittest.TestCase):
         self.assertNotIn(str(self.root), str(result))
         self.assertEqual(self.connection.execute("PRAGMA user_version").fetchone()[0], 6)
 
+    def test_schema_7_keeps_existing_senders_and_contacts(self):
+        second = dict(IDENTITY, agent="alice/shop/review", agent_id=12, contacts=[])
+        ref = self.fake_directory(f"print({json.dumps(second)!r})")
+        self.connection.executescript("""
+            PRAGMA user_version=7;
+            INSERT INTO accounts VALUES ('shop', 'https://one.test'), ('studio', 'https://two.test');
+        """)
+        self.assertEqual(self.invoke("directory")["routes"], {self.ref: [PEER], ref: []})
+        self.assertEqual(self.invoke("contacts", self.ref)["contacts"], [PEER])
+        self.assertEqual(self.connection.execute("PRAGMA user_version").fetchone()[0], 7)
+
+    def test_unsupported_schema_stops_before_contact_lookup(self):
+        self.fake('assert sys.argv[1:] == ["status"]; print(\'{"bindings":[]}\')')
+        for version in (5, 8):
+            with self.subTest(version=version):
+                self.connection.execute(f"PRAGMA user_version={version}")
+                for args in [("directory",), ("contacts", self.ref)]:
+                    self.assertEqual(self.invoke(*args), {"ok": False, "error": "schema"})
+
+    def test_overlapping_organizations_do_not_merge_or_block_other_namespaces(self):
+        self.connection.executescript("""
+            PRAGMA user_version=7;
+            INSERT INTO accounts VALUES ('shop', 'https://two.test');
+        """)
+        rows = [dict(agent=ME, server=server, client="codex", current=False, project="demo")
+                for server in ("https://one.test", "https://two.test")]
+        rows.append(dict(agent="alice/studio/code", state="online"))
+        self.fake(f"assert sys.argv[1:] == ['status']; print({json.dumps(dict(bindings=rows))!r})")
+        result = self.invoke("directory")
+        self.assertEqual([row["agent"] for row in result["agents"]], ["alice/studio/code"])
+        self.assertTrue(result["ambiguous"] and result["partial"])
+        self.assertNotIn("https://", str(result))
+        self.assertEqual(result["routes"], {})
+        # A previously opened draft cannot bypass the organization check.
+        self.assertEqual(self.invoke("send", self.ref, PEER, str(uuid4()), body=b"draft"),
+                         {"ok": False, "error": "sender"})
+
+    def test_status_overlap_is_respected_even_if_the_ledger_has_changed(self):
+        rows = [dict(agent=ME, client="codex", current=False, project="demo"),
+                dict(agent="alice/shop/review", server="https://two.test")]
+        self.fake(f"print({json.dumps(dict(bindings=rows))!r})")
+        status = self.invoke("status")
+        self.assertTrue(status["ambiguous"])
+        self.assertEqual(status["agents"], [])
+
     def test_status_uses_only_declared_origins(self):
         types = ["manual", "generated", "automatic", "secret", None]
         rows = [dict(agent=f"alice/shop/test-{i}", creation_type=origin, state="online")
@@ -116,8 +163,9 @@ class WireTest(unittest.TestCase):
         other = "alice/shop/review"
         profile = self.root / "second"
         profile.touch(mode=0o600)
-        self.connection.execute("INSERT INTO bindings VALUES (?,?,?,?,?,?,?,?,?)", (
+        self.connection.execute("INSERT INTO bindings VALUES (?,?,?,?,?,?,?,?,?,?)", (
             other, "codex", "shop", 12, 22, str(profile), str(uuid4()), str(uuid4()), "waiting",
+            "https://one.test",
         ))
         self.connection.commit()
         payload = dict(bindings=[

@@ -25,6 +25,7 @@ Ui.BarWidget {
   property int session: 0
   property bool loaded: false
   property bool unavailable: false
+  property bool ambiguous: false
   property string problem: ""
   property string sender: ""
   property string recipient: ""
@@ -206,6 +207,7 @@ Ui.BarWidget {
       root.loaded = true
       root.problem = data.ok ? "" : (data.error || "failed")
       root.unavailable = data.unavailable > 0 || (root.opened && !!data.partial)
+      root.ambiguous = !!data.ambiguous
       root.agents = data.ok && Array.isArray(data.agents)
         ? data.agents.filter(function(row){return row && Model.address(row.agent)}) : []
       root.contacts = root.opened && data.ok ? {routes:data.routes, presence:data.presence} : ({})
@@ -282,7 +284,7 @@ Ui.BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    active: !!root.problem || root.unavailable || root.receipt === "uncertain"
+    active: !!root.problem || root.ambiguous || root.unavailable || root.receipt === "uncertain"
     labelVisible: false
     hasVisualContent: true
     fixedWidth: root.vertical ? -1 : Math.max(Style.bar.iconSlot, markRow.implicitWidth + Style.space(10))
@@ -418,6 +420,7 @@ Ui.BarWidget {
             color: root.problem ? Commons.Color.urgent : root.muted
             text: !root.loaded ? ""
               : root.problem ? strings.t("error." + root.problem, strings.t("error.failed"))
+              : root.ambiguous ? strings.t("ambiguous")
               : root.unavailable ? strings.t("partial")
               : !root.agents.length ? strings.t("pair") : ""
           }

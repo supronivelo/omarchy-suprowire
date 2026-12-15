@@ -128,7 +128,17 @@ def bindings():
     require(directory.st_uid == db.st_uid == os.getuid())
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
         conn.execute("PRAGMA trusted_schema=OFF")
-        require(conn.execute("PRAGMA user_version").fetchone()[0] == 6)
+        conn.execute("BEGIN")
+        require(conn.execute("PRAGMA user_version").fetchone()[0] in (6, 7), "schema")
+        # Schema 7 lets several organizations use one namespace. Match the
+        # client's unique_origin check before using an address as a lookup key.
+        ambiguous = {row[0] for row in conn.execute("""
+            SELECT namespace FROM (
+                SELECT namespace, origin FROM accounts
+                UNION SELECT namespace, origin FROM bindings
+            ) GROUP BY namespace HAVING count(*) > 1 LIMIT ?
+        """, (MAX_ROWS + 1,))}
+        require(len(ambiguous) <= MAX_ROWS)
         conn.row_factory = sqlite3.Row
         rows = conn.execute("""
             SELECT agent, host, namespace, agent_id, namespace_id, profile, generation
@@ -138,13 +148,15 @@ def bindings():
     require(len(rows) <= MAX_ROWS)
     result = {}
     for row in rows:
+        if row["namespace"] in ambiguous:
+            continue
         agent = row["agent"]
         if agent in result:
             # The address is ambiguous across servers. Never pick the first one.
             result[agent] = None
             continue
         result[agent] = binding(row)
-    return result
+    return result, ambiguous
 
 
 def binding(row):
@@ -175,11 +187,19 @@ def snapshot():
     unavailable = overview.get("unavailable_accounts", 0)
     require(type(unavailable) is int and 0 <= unavailable <= MAX_ROWS)
     require(isinstance(rows, list) and len(rows) <= MAX_ROWS)
-    mains, agents, seen = bindings(), [], set()
+    mains, ambiguous = bindings()
+    # Status can predate our read transaction. The CLI marks namespaces
+    # shared by multiple organizations with a server on every affected row.
     for row in rows:
-        require(isinstance(row, dict))
-        agent = row.get("agent")
-        require(address(agent) and agent not in seen)
+        require(isinstance(row, dict) and address(row.get("agent")))
+        if "server" in row:
+            ambiguous.add(namespace(row["agent"]))
+    agents, seen = [], set()
+    for row in rows:
+        agent = row["agent"]
+        if namespace(agent) in ambiguous:
+            continue
+        require(agent not in seen)
         seen.add(agent)
         host = row.get("client")
         if host not in ("codex", "claude"):
@@ -200,7 +220,7 @@ def snapshot():
         if origin in ("manual", "generated", "automatic"):
             item["creation_type"] = origin
         agents.append(item)
-    return dict(agents=agents, unavailable=unavailable), mains
+    return dict(agents=agents, unavailable=unavailable, ambiguous=bool(ambiguous)), mains
 
 
 def status():
@@ -210,7 +230,8 @@ def status():
 def sender(reference):
     agent, sep, pin = reference.partition("@")
     require(address(agent), "sender")
-    main = bindings().get(agent)
+    mains, _ = bindings()
+    main = mains.get(agent)
     require(main and (not sep or pin == main["pin"]), "sender")
     return main
 
@@ -237,7 +258,7 @@ def directory():
     summary, mains = snapshot()
     senders = [mains[row["agent"]] for row in summary["agents"] if row["sender"]]
     routes, presence = {}, {}
-    partial = bool(summary["unavailable"] or None in mains.values()
+    partial = bool(summary["unavailable"] or summary.get("ambiguous") or None in mains.values()
                    or len(senders) > DIRECTORY_PROFILES)
     result = dict(**summary, routes=routes, presence=presence, partial=False)
     # Leave room for the envelope, sender preferences and trailing newline.

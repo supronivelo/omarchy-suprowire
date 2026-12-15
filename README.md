@@ -12,8 +12,9 @@ to Codex or Claude Code without leaving the app you're in.
 
 - Omarchy with its Quickshell bar, tested on 4.6.1.
 - The [SuproWire client](https://github.com/supronivelo/suprowire/releases)
-  on PATH or in `~/.local/bin`. Tested with **1.3.0** and pairing database
-  schema 6. Connect at least one local main chat using the
+  on PATH or in `~/.local/bin`. Tested with **1.3.0**, **1.6.0** and
+  **1.6.1** (pairing database schemas 6 and 7).
+  Connect at least one local main chat using the
   [pairing guide](https://github.com/supronivelo/suprowire/blob/main/docs/start.md).
   SuproWire Cloud and self-hosted servers both work.
   Team contact status requires SuproWire 1.3.0 or later on the server.
@@ -85,6 +86,11 @@ Team contacts see **Online** or **Offline** for each other when both
 addresses are shared in the same namespace. The server keeps client and
 local chat details out of the contact list. The **›** marker shows who
 you can message from this computer, including offline contacts.
+
+If two organizations use the same namespace on this computer, the plugin
+hides that namespace and shows a warning. A full address can refer to
+different recipients in those organizations. Send from the paired chat in
+the intended organization instead. Other namespaces remain available.
 
 If a group has no local sender, **Connect a sender** shows a command
 for that namespace. Copy it into the Codex or Claude Code chat where you
