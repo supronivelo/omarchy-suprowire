@@ -181,7 +181,7 @@ def binding(row):
 def snapshot():
     binary()
     if not database().exists():
-        return dict(agents=[], unavailable=0), {}
+        return dict(agents=[], unavailable=0, ambiguous=[]), {}
     overview = client("status")
     rows = overview.get("bindings")
     unavailable = overview.get("unavailable_accounts", 0)
@@ -220,7 +220,8 @@ def snapshot():
         if origin in ("manual", "generated", "automatic"):
             item["creation_type"] = origin
         agents.append(item)
-    return dict(agents=agents, unavailable=unavailable, ambiguous=bool(ambiguous)), mains
+    hidden = sorted(ns for ns in ambiguous if isinstance(ns, str) and re.fullmatch(NAME, ns))
+    return dict(agents=agents, unavailable=unavailable, ambiguous=hidden), mains
 
 
 def status():
@@ -230,7 +231,8 @@ def status():
 def sender(reference):
     agent, sep, pin = reference.partition("@")
     require(address(agent), "sender")
-    mains, _ = bindings()
+    mains, ambiguous = bindings()
+    require(namespace(agent) not in ambiguous, "ambiguous")
     main = mains.get(agent)
     require(main and (not sep or pin == main["pin"]), "sender")
     return main
@@ -258,7 +260,7 @@ def directory():
     summary, mains = snapshot()
     senders = [mains[row["agent"]] for row in summary["agents"] if row["sender"]]
     routes, presence = {}, {}
-    partial = bool(summary["unavailable"] or summary.get("ambiguous") or None in mains.values()
+    partial = bool(summary["unavailable"] or None in mains.values()
                    or len(senders) > DIRECTORY_PROFILES)
     result = dict(**summary, routes=routes, presence=presence, partial=False)
     # Leave room for the envelope, sender preferences and trailing newline.

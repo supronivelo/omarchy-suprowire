@@ -87,10 +87,16 @@ addresses are shared in the same namespace. The server keeps client and
 local chat details out of the contact list. The **›** marker shows who
 you can message from this computer, including offline contacts.
 
-If two organizations use the same namespace on this computer, the plugin
-hides that namespace and shows a warning. A full address can refer to
-different recipients in those organizations. Send from the paired chat in
-the intended organization instead. Other namespaces remain available.
+If two organizations use the same namespace on this computer, a full
+address can refer to different recipients. The panel hides those namespaces
+and lists up to three affected names. Other namespaces remain available.
+Run `suprowire status` to see which servers share a name and send from the
+paired chat in the intended organization.
+
+The check includes saved accounts and disconnected addresses, just like
+the client. The namespace reappears when only one organization on this
+computer uses that name. Deleting a single address can leave the account
+registered, so check the saved accounts before making changes.
 
 If a group has no local sender, **Connect a sender** shows a command
 for that namespace. Copy it into the Codex or Claude Code chat where you
@@ -170,8 +176,19 @@ node --test tests/model.mjs
 python3 -B tests/integration.py
 ```
 
-The integration test creates temporary accounts and a loopback server.
-It uses simulated capture tools and never sends to your configured chats.
+Integration tests use temporary accounts, loopback servers and simulated
+capture tools. They never send to your configured chats. With SuproWire
+1.6.x on PATH the suite also tests two servers sharing a namespace.
+
+To test an upgrade, put the 1.3.0 binaries on PATH and point
+`SUPROWIRE_UPGRADE_BIN` at the directory containing the 1.6.1 client.
+The test keeps the 1.3.0 server running and verifies that the original
+sender can still reach its contacts after the client upgrades the database.
+
+```sh
+PATH="/path/to/1.3.0/bin:$PATH" SUPROWIRE_UPGRADE_BIN=/path/to/1.6.1/bin \
+  python3 -B tests/integration.py
+```
 
 ## License
 

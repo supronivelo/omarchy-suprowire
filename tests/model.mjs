@@ -176,6 +176,14 @@ test("only automatic origins fold, independently per namespace, and search revea
   assert.equal(model.listing(book.groups, "", folded).some(r => r.agent), false)
 })
 
+test("the panel lists a bounded set of valid hidden namespaces", () => {
+  assert.equal(model.hiddenNames(undefined), "")
+  assert.equal(model.hiddenNames([]), "")
+  assert.equal(model.hiddenNames(["shop", "studio"]), "shop, studio")
+  assert.equal(model.hiddenNames(["<img src=x>", null, "https://one.test", "default"]), "default")
+  assert.equal(model.hiddenNames(["a", "b", "c", "d"]), "a, b, c, …")
+})
+
 test("untrusted text is plain and never enters a shared tooltip", () => {
   assert.equal(model.clean("<img src=x>\u202e"), "img src=x")
   assert.match(read("Plain.qml"), /textFormat: Text.PlainText/)

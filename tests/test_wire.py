@@ -115,20 +115,36 @@ class WireTest(unittest.TestCase):
         self.fake(f"assert sys.argv[1:] == ['status']; print({json.dumps(dict(bindings=rows))!r})")
         result = self.invoke("directory")
         self.assertEqual([row["agent"] for row in result["agents"]], ["alice/studio/code"])
-        self.assertTrue(result["ambiguous"] and result["partial"])
+        self.assertEqual(result["ambiguous"], ["shop"])
+        self.assertFalse(result["partial"])
         self.assertNotIn("https://", str(result))
         self.assertEqual(result["routes"], {})
         # A previously opened draft cannot bypass the organization check.
         self.assertEqual(self.invoke("send", self.ref, PEER, str(uuid4()), body=b"draft"),
-                         {"ok": False, "error": "sender"})
+                         {"ok": False, "error": "ambiguous"})
 
     def test_status_overlap_is_respected_even_if_the_ledger_has_changed(self):
         rows = [dict(agent=ME, client="codex", current=False, project="demo"),
                 dict(agent="alice/shop/review", server="https://two.test")]
         self.fake(f"print({json.dumps(dict(bindings=rows))!r})")
         status = self.invoke("status")
-        self.assertTrue(status["ambiguous"])
+        self.assertEqual(status["ambiguous"], ["shop"])
         self.assertEqual(status["agents"], [])
+
+    def test_overlap_is_separate_from_unavailable_accounts_and_hides_server_details(self):
+        self.connection.executescript("""
+            PRAGMA user_version=7;
+            INSERT INTO accounts VALUES ('shop', 'https://two.test'),
+                ('default', 'https://one.test'), ('default', 'https://two.test'),
+                ('<img src=x>', 'https://one.test'), ('<img src=x>', 'https://two.test');
+        """)
+        self.fake('print(\'{"bindings":[],"unavailable_accounts":1}\')')
+        result = self.invoke("directory")
+        self.assertEqual(result["ambiguous"], ["default", "shop"])
+        self.assertTrue(result["partial"])
+        self.assertEqual(result["unavailable"], 1)
+        self.assertNotIn("https://", str(result))
+        self.assertNotIn("<img", str(result))
 
     def test_status_uses_only_declared_origins(self):
         types = ["manual", "generated", "automatic", "secret", None]

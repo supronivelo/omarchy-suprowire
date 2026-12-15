@@ -25,7 +25,7 @@ Ui.BarWidget {
   property int session: 0
   property bool loaded: false
   property bool unavailable: false
-  property bool ambiguous: false
+  property string hiddenNamespaces: ""
   property string problem: ""
   property string sender: ""
   property string recipient: ""
@@ -207,7 +207,7 @@ Ui.BarWidget {
       root.loaded = true
       root.problem = data.ok ? "" : (data.error || "failed")
       root.unavailable = data.unavailable > 0 || (root.opened && !!data.partial)
-      root.ambiguous = !!data.ambiguous
+      root.hiddenNamespaces = Model.hiddenNames(data.ambiguous)
       root.agents = data.ok && Array.isArray(data.agents)
         ? data.agents.filter(function(row){return row && Model.address(row.agent)}) : []
       root.contacts = root.opened && data.ok ? {routes:data.routes, presence:data.presence} : ({})
@@ -284,7 +284,7 @@ Ui.BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    active: !!root.problem || root.ambiguous || root.unavailable || root.receipt === "uncertain"
+    active: !!root.problem || root.unavailable || root.receipt === "uncertain"
     labelVisible: false
     hasVisualContent: true
     fixedWidth: root.vertical ? -1 : Math.max(Style.bar.iconSlot, markRow.implicitWidth + Style.space(10))
@@ -418,11 +418,15 @@ Ui.BarWidget {
             visible: root.overview && text !== ""
             wrapMode: Text.Wrap
             color: root.problem ? Commons.Color.urgent : root.muted
-            text: !root.loaded ? ""
-              : root.problem ? strings.t("error." + root.problem, strings.t("error.failed"))
-              : root.ambiguous ? strings.t("ambiguous")
-              : root.unavailable ? strings.t("partial")
-              : !root.agents.length ? strings.t("pair") : ""
+            text: {
+              if (!root.loaded) return ""
+              if (root.problem) return strings.t("error." + root.problem, strings.t("error.failed"))
+              const notices = []
+              if (root.unavailable) notices.push(strings.t("partial"))
+              if (root.hiddenNamespaces) notices.push(strings.t("ambiguous").arg(root.hiddenNamespaces))
+              if (!notices.length && !root.agents.length) notices.push(strings.t("pair"))
+              return notices.join("\n")
+            }
           }
 
           RowLayout {

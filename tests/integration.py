@@ -1,11 +1,13 @@
 """Run with python3 -B tests/integration.py and both SuproWire binaries on PATH."""
 
 import base64
+from contextlib import closing
 import json
 import os
 from pathlib import Path
 import select
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -41,15 +43,7 @@ class Integration(unittest.TestCase):
             (root / name).write_text("#!/bin/sh\n" + script + "\n")
             (root / name).chmod(0o700)
         (root / "sample.png").write_bytes(PNG)
-        server = self.enterContext(subprocess.Popen(
-            ["suprowire-server", "serve", "--host", "127.0.0.1", "--port", "0"],
-            cwd=root, env=self.env, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE,
-        ))
-        self.addCleanup(server.kill)
-        self.assertTrue(select.select([server.stderr], [], [], 10)[0], "Server timeout")
-        line = server.stderr.readline().decode().strip()
-        self.assertRegex(line, r"^SuproWire listening on 127\.0\.0\.1:\d+$")
-        self.url = "http://" + line.split()[-1]
+        self.url = self.start_server()
         invite = self.execute("suprowire-server", "bootstrap", "team", "alice", "--url", self.url)
         self.cli("owner", "enroll", text=invite)
         self.cli("owner", "register", "code", "--out", "code", "--visibility", "namespace")
@@ -60,6 +54,22 @@ class Integration(unittest.TestCase):
         self.cli("bob", "register", "qa", "--out", "qa", "--visibility", "namespace")
         self.cli("bob", "register", "private", "--out", "private")
         self.cli("code", "connect", CODEX_THREAD_ID=str(uuid4()))
+
+    def start_server(self, **extra):
+        server = self.enterContext(subprocess.Popen(
+            ["suprowire-server", "serve", "--host", "127.0.0.1", "--port", "0"],
+            cwd=self.root, env={**self.env, **extra}, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        ))
+        self.addCleanup(server.kill)
+        self.assertTrue(select.select([server.stderr], [], [], 10)[0], "Server timeout")
+        line = server.stderr.readline().decode().strip()
+        self.assertRegex(line, r"^SuproWire listening on 127\.0\.0\.1:\d+$")
+        return "http://" + line.split()[-1]
+
+    def schema(self):
+        db = self.root / "state/bindings.db"
+        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+            return conn.execute("PRAGMA user_version").fetchone()[0]
 
     def execute(self, *args, text="", check=True, **extra):
         result = subprocess.run(args, cwd=self.root, env={**self.env, **extra}, input=text,
@@ -76,6 +86,52 @@ class Integration(unittest.TestCase):
         result = json.loads(out)
         self.assertIs(result["ok"], ok, result)
         return result
+
+    @unittest.skipUnless(os.getenv("SUPROWIRE_UPGRADE_BIN"), "Set SUPROWIRE_UPGRADE_BIN to test migration")
+    def test_client_upgrade_preserves_sender(self):
+        self.assertEqual(self.schema(), 6)
+        before = self.plugin("directory")
+        self.assertFalse(before["partial"])
+        sender, = before["routes"]
+        self.assertIn("bob/team/qa", before["routes"][sender])
+
+        # Keep the original server and let the new client migrate the live pairing.
+        client = self.root / "suprowire"
+        target = Path(os.environ["SUPROWIRE_UPGRADE_BIN"]) / "suprowire"
+        client.unlink()
+        client.symlink_to(target.resolve(strict=True))
+        after = self.plugin("directory")
+        self.assertEqual(self.schema(), 7)
+        self.assertFalse(after["partial"])
+        self.assertEqual(after["routes"], before["routes"])
+        self.assertEqual(after["presence"], before["presence"])
+        mid = self.plugin("send", sender, "bob/team/qa", str(uuid4()), text="migration test")["id"]
+        message, = self.cli("qa", "inbox")["messages"]
+        self.assertEqual(message["id"], mid)
+
+    def test_same_namespace_on_two_servers_blocks_stale_draft(self):
+        if self.schema() == 6:
+            self.skipTest("Schema 6 only allows one server per namespace")
+        before = self.plugin("directory")
+        sender, = before["routes"]
+        self.assertIn("bob/team/qa", before["routes"][sender])
+
+        # The second account has no local chat. Its namespace still conflicts.
+        other = dict(SUPROWIRE_DB=self.root / "other/suprowire.sqlite3")
+        url = self.start_server(**other)
+        invite = self.execute("suprowire-server", "bootstrap", "team", "alice", "--url", url, **other)
+        self.cli("other-owner", "enroll", text=invite)
+        self.cli("other-owner", "register", "code", "--out", "other-code")
+        self.cli("other-owner", "setup")
+        overlap = self.plugin("directory")
+        self.assertEqual(overlap["ambiguous"], ["team"])
+        self.assertFalse(overlap["partial"])
+        self.assertEqual(overlap["agents"], [])
+        self.assertEqual(overlap["routes"], {})
+        self.assertEqual(overlap["presence"], {})
+        error = self.plugin("send", sender, "bob/team/qa", str(uuid4()), text="stale draft", ok=False)
+        self.assertEqual(error["error"], "ambiguous")
+        self.assertEqual(self.cli("qa", "inbox")["messages"], [])
 
     def test_directory_keeps_namespaces_separate(self):
         # Deliberately reuse both local and remote short names in a second namespace.

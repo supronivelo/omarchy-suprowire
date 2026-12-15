@@ -9,6 +9,15 @@ function namespaceOf(agent) {
   return parts.length === 3 ? parts[1] : "default"
 }
 
+// Keep the panel usable even when many organizations share namespace names.
+function hiddenNames(names) {
+  if (!Array.isArray(names)) return ""
+  const valid = names.slice(0, 512).filter(function(ns) {
+    return typeof ns === "string" && /^[a-z][a-z0-9_-]{0,31}$/.test(ns)
+  })
+  return valid.slice(0, 3).join(", ") + (valid.length > 3 ? ", …" : "")
+}
+
 function clean(value) {
   return typeof value === "string"
     ? value.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069<>]/g, "").slice(0, 100) : ""
