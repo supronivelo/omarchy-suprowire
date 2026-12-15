@@ -257,3 +257,16 @@ test("translation catalogs have identical keys", () => {
   const keys = lang => Object.keys(JSON.parse(read("i18n/" + lang + ".json"))).sort()
   assert.deepEqual(keys("en"), keys("cs"))
 })
+
+test("a refusal while the panel is closed keeps its localized reason", () => {
+  const labels = JSON.parse(read("i18n/en.json"))
+  for (const code of ["sender_unavailable", "quota", "read_only", "permission", "recipient",
+                      "rejected", "check_failed", "version_check", "version_required"]) {
+    const key = model.failedReceipt(code)
+    assert.equal(key, "error." + code)
+    assert.ok(labels[key])
+  }
+  for (const code of ["uncertain", "failed", "timeout", "<img>", "saved", null])
+    assert.equal(model.failedReceipt(code), "uncertain")
+  assert.match(read("BarWidget.qml"), /root\.receipt = Model\.failedReceipt\(data\.error\)/)
+})

@@ -33,6 +33,8 @@ Ui.BarWidget {
   property var contacts: ({})
   property var remembered: ({})
   property string receipt: ""
+  readonly property bool receiptError: receipt.startsWith("error.")
+  readonly property bool receiptWarning: receiptError || receipt === "uncertain"
   property string lastTarget: ""
   property string lastId: ""
   property string lastFrom: ""
@@ -254,7 +256,7 @@ Ui.BarWidget {
         if (!root.opened) {
           root.lastId = ""
           root.lastTarget = targetAddress
-          root.receipt = "uncertain"
+          root.receipt = Model.failedReceipt(data.error)
           root.clearDraft()
         }
       }
@@ -284,7 +286,7 @@ Ui.BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    active: !!root.problem || root.unavailable || root.receipt === "uncertain"
+    active: !!root.problem || root.unavailable || root.receiptWarning
     labelVisible: false
     hasVisualContent: true
     fixedWidth: root.vertical ? -1 : Math.max(Style.bar.iconSlot, markRow.implicitWidth + Style.space(10))
@@ -435,9 +437,10 @@ Ui.BarWidget {
             width: parent.width
             Plain {
               Layout.fillWidth: true
-              text: root.receipt ? strings.t("receipt." + root.receipt).arg(root.lastTarget) : ""
+              text: root.receiptError ? root.lastTarget + " · " + strings.t(root.receipt)
+                : root.receipt ? strings.t("receipt." + root.receipt).arg(root.lastTarget) : ""
               wrapMode: Text.WrapAnywhere
-              color: root.receipt === "uncertain" ? Commons.Color.warning
+              color: root.receiptWarning ? Commons.Color.warning
                 : root.receipt === "read" || root.receipt === "replied" ? root.wireMint : root.wireBlue
             }
             Action {

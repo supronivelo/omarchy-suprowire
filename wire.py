@@ -37,10 +37,19 @@ ROUTES = {
     "queue_ready", "desktop_ready", "monitor_unverified", "desktop_waiting",
     "desktop_blocked", "unverified",
 }
+# Only desktop send reserves these exit codes for failures before the write.
+DESKTOP_REJECTIONS = {
+    20: "sender_unavailable", 21: "quota", 22: "read_only", 23: "permission",
+    24: "recipient", 25: "rejected", 26: "check_failed",
+}
 
 
 class WireError(Exception):
     """Only these static error codes may cross the bridge."""
+
+
+class SendRejected(WireError):
+    """The CLI confirmed it did not submit this message."""
 
 
 def require(condition, code="failed"):
@@ -73,12 +82,16 @@ def output(*args, body=b"", timeout=12):
                 left = deadline - time.monotonic()
                 require(left > 0, "timeout")
                 readable, writable, _ = select.select(
-                    [proc.stdout], [proc.stdin] if body else [], [], left,
+                    [proc.stdout], [] if proc.stdin.closed else [proc.stdin], [], left,
                 )
                 if writable:
                     # A write of at most PIPE_BUF cannot block after select().
-                    sent = os.write(proc.stdin.fileno(), body[:select.PIPE_BUF])
-                    body = body[sent:]
+                    try:
+                        sent = os.write(proc.stdin.fileno(), body[:select.PIPE_BUF])
+                        body = body[sent:]
+                    except BrokenPipeError:
+                        # The CLI can reject a pairing before consuming stdin.
+                        proc.stdin.close()
                     if not body:
                         proc.stdin.close()
                 if readable:
@@ -87,7 +100,11 @@ def output(*args, body=b"", timeout=12):
                         break
                     data.extend(chunk)
                     require(len(data) <= MAX_JSON)
-            require(not body and proc.wait(timeout=max(0, deadline - time.monotonic())) == 0)
+            code = proc.wait(timeout=max(0, deadline - time.monotonic()))
+            if (code in DESKTOP_REJECTIONS and len(args) >= 3
+                    and args[0] == "desktop" and args[2] == "send"):
+                raise SendRejected(DESKTOP_REJECTIONS[code])
+            require(not body and code == 0)
         except subprocess.TimeoutExpired:
             raise WireError("timeout") from None
         finally:
@@ -103,12 +120,15 @@ def client(*args, body=b"", timeout=12):
 
 
 def desktop_supported(timeout=1):
+    """False for a known older client, None if the probe failed."""
     try:
         version = output("--version", timeout=timeout).strip()
     except (WireError, OSError):
-        return False
-    match = re.fullmatch(rb"suprowire (\d{1,5})\.(\d{1,5})\.(\d{1,5})", version)
-    return bool(match and tuple(map(int, match.groups())) >= (1, 7, 0))
+        return None
+    match = re.fullmatch(rb"suprowire (\d{1,5})\.(\d{1,5})\.(\d{1,5})(-[A-Za-z0-9.-]{1,64})?", version)
+    if not match:
+        return None
+    return not match[4] and tuple(map(int, match.groups()[:3])) >= (1, 7, 0)
 
 
 def address(value):
@@ -273,7 +293,9 @@ def contacts(main, *, timeout=12):
 def remote_contacts(main, *, timeout=12):
     identity = client("desktop", main["generation"], "contacts", timeout=timeout)
     require(type(identity.get("truncated")) is bool)
-    return checked_contacts(main, identity, remote=True), identity["truncated"]
+    hidden = identity.get("hidden", 0)
+    require(type(hidden) is int and 0 <= hidden <= MAX_ROWS)
+    return checked_contacts(main, identity, remote=True), identity["truncated"], hidden
 
 
 def checked_contacts(main, identity, *, remote=False):
@@ -287,7 +309,7 @@ def checked_contacts(main, identity, *, remote=False):
         target = row.get("agent")
         state = row.get("state")
         if remote:
-            require(own_remote(main, target) and state in ("online", "offline"))
+            require(own_remote(main, target))
         else:
             require(address(target) and namespace(target) == main["namespace"] and target != main["agent"])
         # Older servers return only the address. Missing presence never blocks a send.
@@ -348,10 +370,15 @@ def directory():
         # The same recipient name can occur in two organizations, even when
         # neither workspace has a local profile. Collect both before publishing.
         left = deadline - time.monotonic()
+        supported = False
         if routes and (len(origins) > MAX_ROWS or left <= 0):
             # Never use a partial organization index to resolve remote recipients.
             partial = True
-        elif routes and desktop_supported(timeout=min(1, left)):
+        elif routes:
+            supported = desktop_supported(timeout=min(1, left))
+            if supported is None:
+                partial = True
+        if supported:
             native = {a for targets in routes.values() for a in targets}
             hidden = set(summary["ambiguous"])
             local = set(origins)
@@ -365,7 +392,9 @@ def directory():
                 if answer is None:
                     partial = True
                     continue
-                found, truncated = answer
+                found, truncated, skipped = answer
+                if skipped:
+                    partial = True
                 if truncated:
                     truncated_refs.add(ref)
                     partial = True
@@ -419,7 +448,10 @@ def send(reference, target, key, screenshot=None):
     remote = target if namespace(reference) != namespace(target) else None
     main = sender(reference, remote)
     if remote:
-        require(desktop_supported() and target in remote_contacts(main)[0], "recipient")
+        supported = desktop_supported()
+        require(supported is not None, "version_check")
+        require(supported, "version_required")
+        require(target in remote_contacts(main)[0], "recipient")
         args = ["desktop", main["generation"], "send", target, "--from", main["agent"]]
     else:
         require(target in contacts(main), "recipient")
@@ -445,6 +477,8 @@ def send(reference, target, key, screenshot=None):
             require(author == main["agent"])
         preferences.remember(namespace(target), main["agent"] + "@" + main["pin"])
         return dict(id=message["id"])
+    except SendRejected:
+        raise
     except (WireError, OSError, ValueError, RecursionError):
         # A failed receipt is not evidence that the server discarded the message.
         raise WireError("uncertain") from None

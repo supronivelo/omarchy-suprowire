@@ -193,6 +193,8 @@ class WireTest(unittest.TestCase):
         self.fake(f"""
 if sys.argv[1:] == ["status"]:
     print({json.dumps(payload)!r})
+elif sys.argv[1:] == ["--version"]:
+    print("suprowire 1.6.1")
 elif sys.argv[1:] == ["--profile", {str(self.profile)!r}, "contacts"]:
     print({json.dumps(IDENTITY)!r})
 elif sys.argv[1:] == ["--profile", {str(profile)!r}, "contacts"]:
@@ -283,6 +285,7 @@ else:
                  for i in range(wire.DIRECTORY_WORKERS * 2)}
         summary = dict(agents=[dict(agent=a, sender=True) for a in mains], unavailable=0)
         with (patch.object(wire, "snapshot", return_value=(summary, mains)),
+              patch.object(wire, "desktop_supported", return_value=False),
               patch.object(wire, "contacts", side_effect=lookup)):
             result = wire.directory()
         self.assertEqual(len(threads), wire.DIRECTORY_WORKERS)
@@ -401,7 +404,62 @@ else:
                 remote.assert_not_called()
                 self.assertEqual(result["routes"], {self.ref: [PEER]})
                 self.assertNotIn("remote", result)
-                self.assertFalse(result["partial"])
+                self.assertEqual(result["partial"], version == b"unexpected")
+
+    def test_failed_version_probe_differs_from_old_client_and_lost_contact(self):
+        row = dict(agent=ME, current=False, client="codex", project="demo")
+        for value, error in [(b"suprowire 1.6.1", "version_required"), (None, "version_check")]:
+            with (patch.object(wire, "binary"), patch.object(wire, "output", return_value=value,
+                  side_effect=None if value else wire.WireError("timeout")),
+                  patch.object(wire, "client", return_value=dict(bindings=[row])),
+                  patch.object(wire, "contacts", return_value={PEER: "offline"}),
+                  patch.object(wire, "remote_contacts") as remote, patch.object(sys, "stdin") as stdin):
+                result = wire.directory()
+                self.assertEqual(result["partial"], value is None)
+                self.assertEqual(result["routes"], {self.ref: [PEER]})
+                stdin.buffer = io.BytesIO(b"private")
+                with self.assertRaisesRegex(wire.WireError, error):
+                    wire.send(self.ref, TARGET, str(uuid4()))
+                remote.assert_not_called()
+
+    def test_desktop_send_distinguishes_preflight_refusals_from_uncertain_writes(self):
+        errors = {20: "sender_unavailable", 21: "quota", 22: "read_only", 23: "permission",
+                  24: "recipient", 25: "rejected", 26: "check_failed", 1: "uncertain",
+                  27: "uncertain", 0: "uncertain"}
+        self.fake(f"""
+if sys.argv[1:] == ['--version']:
+    print("suprowire 1.7.0")
+elif sys.argv[3] == 'contacts':
+    print({json.dumps(REMOTE)!r} if sys.argv[1] == "desktop" else {json.dumps(IDENTITY)!r})
+else:
+    assert sys.argv[3] == 'send'
+    print('private rejection', file=sys.stderr)
+    print('malformed receipt')
+    sys.exit(int(sys.argv[-1][-2:]))
+""")
+        for exit_code, error in errors.items():
+            with self.subTest(exit=exit_code):
+                key = str(uuid4())[:-2] + f"{exit_code:02d}"
+                self.assertEqual(self.invoke("send", self.ref, TARGET, key, body=b"x" * 16000),
+                                 {"ok": False, "error": error})
+        # A plain profile command reserves no special exit codes.
+        key = str(uuid4())[:-2] + "21"
+        self.assertEqual(self.invoke("send", self.ref, PEER, key, body=b"private"),
+                         {"ok": False, "error": "uncertain"})
+
+    def test_hidden_contacts_report_partial_without_discarding_unknown_presence(self):
+        row = dict(agent=ME, current=False, client="codex", project="demo")
+        fields = dict(hidden=1, contacts=[
+            dict(agent=TARGET, state="online"), dict(agent="alice/studio/second", state="unknown"),
+            dict(agent="alice/studio/third"), dict(agent="alice/studio/fourth", state="<untrusted>"),
+        ])
+        with (patch.object(wire, "binary"), patch.object(wire, "desktop_supported", return_value=True),
+              patch.object(wire, "client", side_effect=[dict(bindings=[row]), IDENTITY, REMOTE | fields])):
+            result = wire.directory()
+            self.assertTrue(result["partial"])
+            self.assertEqual(result["remote"][self.ref], [c["agent"] for c in fields["contacts"]])
+            self.assertEqual(result["presence"], {TARGET: "online"})
+            self.assertNotIn("<untrusted>", str(result))
 
     def test_desktop_contacts_fail_closed_and_preserve_local(self):
         row = dict(agent=ME, current=False, client="codex", project="demo")
@@ -409,9 +467,9 @@ else:
             (dict(contacts=[]), False),  # no grant
             (dict(agent_id=12), True),
             (dict(truncated="no"), True),
+            (dict(hidden=True), True), (dict(hidden=-1), True), (dict(hidden=513), True),
             (dict(contacts=[dict(agent="bob/studio/code", state="online")]), True),
             (dict(contacts=[dict(agent="alice/shop/other", state="online")]), True),
-            (dict(contacts=[dict(agent=TARGET, state="<private>")]), True),
         ]:
             with (self.subTest(fields=fields), patch.object(wire, "binary"),
                   patch.object(wire, "desktop_supported", return_value=True),
@@ -434,8 +492,8 @@ else:
 
         def extra(main, *, timeout):
             if main["agent"] == ME:
-                return {TARGET: "online", "alice/qa": "offline"}, True
-            return {TARGET: "online", native: "online"}, False
+                return {TARGET: "online", "alice/qa": "offline"}, True, 0
+            return {TARGET: "online", native: "online"}, False, 0
 
         with (patch.object(wire, "binary"), patch.object(wire, "desktop_supported", return_value=True),
               patch.object(wire, "client", return_value=dict(bindings=rows)),
@@ -450,7 +508,7 @@ else:
             # A timeout must not make a conflicting remote address look unique.
             def outage(main, *, timeout):
                 if main["agent"] == ME:
-                    return {TARGET: "online"}, False
+                    return {TARGET: "online"}, False, 0
                 raise wire.WireError("timeout")
             with patch.object(wire, "remote_contacts", side_effect=outage):
                 limited = wire.directory()
