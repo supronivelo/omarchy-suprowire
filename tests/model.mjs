@@ -46,7 +46,7 @@ test("simplified labels retain diagnostic details and never echo untrusted state
   }
 })
 
-test("senders cannot address themselves or cross namespaces", () => {
+test("ordinary contacts cannot address themselves or cross namespaces", () => {
   const sender = "alice/shop/code"
   const review = "alice/shop/review"
   const peer = "bob/shop/api"
@@ -63,6 +63,66 @@ const code = local("alice/shop/code")
 const qa = local("alice/shop/qa")
 const peer = "bob/shop/api"
 const ref = row => model.senderKey(row)
+
+test("a Cloud contact appears beside collapsed automatic addresses and needs no pairing", () => {
+  const target = "alice/lab/code"
+  const reply = {agent:"alice/lab/code-1234567890", creation_type:"automatic", state:"replies_only"}
+  const agents = [code, qa, reply]
+  const remote = {[ref(code)]:[target, target, reply.agent], [ref(qa)]:[target]}
+  const book = model.directory(agents, {}, {[target]:"online"}, remote)
+  assert.deepEqual(Array.from(book.choices), [target])
+  assert.equal(book.entries[target].row.remote, true)
+  assert.equal(book.entries[target].row.team, false)
+  assert.equal(book.entries[target].row.state, "online")
+  assert.deepEqual(Array.from(book.entries[target].sources), [code.agent, qa.agent])
+  assert.equal(model.suggest(agents, book.entries[target].sources, ref(qa), ""), qa.agent)
+  const rows = model.listing(book.groups, "", {}).filter(r => r.ns === "lab")
+  assert.equal(rows.length, 3)
+  assert.deepEqual([rows[0].online, rows[0].total], [2,2])
+  assert.equal(rows[1].agent, target)
+  assert.ok(rows[2].automatic && rows[2].collapsed)
+  assert.equal(model.listing(book.groups, target, {lab:true})[1].agent, target)
+  const offline = model.directory([code], {}, {[target]:"offline"}, {[ref(code)]:[target]})
+  assert.equal(model.listing(offline.groups, "", {}).at(-1).agent, target)
+  assert.equal(model.directory(agents, {}, {[target]:"online"}).entries[target], undefined)
+})
+
+test("only explicit remote contacts for the same owner and exact source pin can cross workspaces", () => {
+  const target = "alice/lab/code"
+  const automatic = {...local("alice/tools/return"), creation_type:"automatic"}
+  const unpaired = {...local("alice/test/api"), local:false}
+  const remote = {
+    [ref(code)]:[qa.agent, code.agent, "alice2/lab/code", "bob/code", "alice/default/code",
+      "alice/lab/<img>", null, 2, "alice/code", ...Array(512).fill(null), "alice/ignored"],
+    [ref({...code, pin:"b".repeat(64)})]:[target],
+    [ref(automatic)]:[target],
+    [ref(unpaired)]:[target]
+  }
+  const book = model.directory([code, qa, automatic, unpaired], {[ref(code)]:[target]}, {}, remote)
+  assert.deepEqual(Array.from(book.choices), ["alice/code"])
+  assert.equal(book.entries[target], undefined)
+  assert.deepEqual(Array.from(book.entries["alice/code"].sources), [code.agent])
+})
+
+test("an ordinary verified route takes priority over a permitted remote sender in any order", () => {
+  const target = "alice/lab/code"
+  const direct = local("alice/lab/qa")
+  for (const agents of [[code, direct], [direct, code]]) {
+    const book = model.directory(agents, {[ref(direct)]:[target]}, {}, {[ref(code)]:[target]})
+    assert.deepEqual(Array.from(book.entries[target].sources), [direct.agent])
+    assert.equal(model.suggest(agents, book.entries[target].sources, ref(code), ""), direct.agent)
+    assert.deepEqual(Array.from(book.choices), [target])
+  }
+})
+
+test("delivery uses the full target only for another workspace and the same owner", () => {
+  const mid = model.requestId()
+  const args = ["delivery", ref(code), mid]
+  for (const target of [qa.agent, peer, "bob/lab/code", null])
+    assert.deepEqual(Array.from(model.deliveryArgs(ref(code), mid, target)), args)
+  for (const target of ["alice/lab/code", "alice/code"])
+    assert.deepEqual(Array.from(model.deliveryArgs(ref(code), mid, target)), [...args, target])
+})
 
 test("contacts count once per address, with local status preferred and no new routes from presence", () => {
   const other = local("alice/test/code")

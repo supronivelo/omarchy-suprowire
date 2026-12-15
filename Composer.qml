@@ -177,7 +177,8 @@ Column {
   Plain {
     width: parent.width
     visible: !!draft.app.sender
-    text: draft.strings.t("reply").arg(draft.app.sender)
+    text: draft.strings.t(Model.ownRemote(draft.app.sender, draft.app.recipient)
+      ? "remoteReply" : "reply").arg(draft.app.sender)
     wrapMode: Text.WrapAnywhere
     color: draft.app.muted
     font.pixelSize: Style.font.bodySmall

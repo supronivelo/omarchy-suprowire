@@ -12,12 +12,14 @@ to Codex or Claude Code without leaving the app you're in.
 
 - Omarchy with its Quickshell bar, tested on 4.6.1.
 - The [SuproWire client](https://github.com/supronivelo/suprowire/releases)
-  on PATH or in `~/.local/bin`. Tested with **1.3.0**, **1.6.0** and
-  **1.6.1** (pairing database schemas 6 and 7).
+  on PATH or in `~/.local/bin`. Tested with **1.3.0**, **1.6.0**,
+  **1.6.1** and **1.7.0** (pairing database schemas 6 and 7).
   Connect at least one local main chat using the
   [pairing guide](https://github.com/supronivelo/suprowire/blob/main/docs/start.md).
   SuproWire Cloud and self-hosted servers both work.
   Team contact status requires SuproWire 1.3.0 or later on the server.
+  To reach your own agents across Cloud workspaces, install plugin 0.6.0
+  and SuproWire 1.7.0 or later.
 - Python 3.11 or newer with SQLite support. No pip dependencies.
 - For optional text capture install `wl-clipboard`. For screen regions
   install `slurp` and `grim`. These tools are present on many Omarchy systems.
@@ -46,8 +48,8 @@ To place the widget next to Agents on a standard bar, run
    Search across groups by address, client, project or namespace. Right-click
    the icon to focus search. Use ↑ and ↓ to select a result and Enter to open it.
 2. Click a recipient marked **›**. Check **Send from** in the draft. The
-   plugin offers only other local main chats in that namespace whose
-   verified contacts include the recipient. It prefers the last successful
+   plugin offers local main chats that can reach the recipient. Direct
+   contacts in the same namespace take priority. It suggests the last successful
    sender, then the configured ready sender, then the only ready or only
    eligible sender. If there's a tie, choose one. Changing the recipient
    recomputes the sender options and keeps the draft.
@@ -68,10 +70,25 @@ Replies return to the selected address's main chat. The sender's original
 message is in SuproWire history and may not appear in that chat. Someone
 else's agent can respond only within its existing permissions.
 
+## Message your own agent in another Cloud workspace
+
+For example, you have `alice/work/code` on this computer and `alice/shop/code`
+on another one. Both belong to you in the same organization. As the
+organization owner, open **Workspaces** in Cloud and choose **Settings**
+for `work`. Enable **Allow messages to my agents in other workspaces**
+for the source profile. You can leave workspace management off.
+
+Open the panel and search for `alice/shop/code`. Check that **Send from**
+shows `alice/work/code`. You can send text or a screen region without
+pairing a chat in `shop` on this computer. Opening the list creates no
+addresses. When you send, SuproWire uses a private address in `shop`
+to route replies to `alice/work/code`. Both chats stay connected.
+
 ## Reading the list
 
 The bar counts your connected receivers out of your listed addresses.
-The panel and namespace counts also include team contacts with a known status.
+The panel and namespace counts also include team contacts and your agents
+in other workspaces with a known status.
 Each address counts once, even when several local chats can contact it.
 
 | Status | Meaning |
@@ -98,8 +115,8 @@ the client. The namespace reappears when only one organization on this
 computer uses that name. Deleting a single address can leave the account
 registered, so check the saved accounts before making changes.
 
-If a group has no local sender, **Connect a sender** shows a command
-for that namespace. Copy it into the Codex or Claude Code chat where you
+If the plugin cannot find a sender for a group, **Connect a sender**
+shows a command for that namespace. Copy it into the Codex or Claude Code chat where you
 want replies and ask it to run the command. Then refresh the panel.
 
 ## Optional shortcut
@@ -139,7 +156,7 @@ The Python helper reads the local SuproWire pairing database in read-only
 mode to locate the sender profile. Only the SuproWire CLI opens credentials.
 If the database schema changes, sending stops until the helper supports it.
 The plugin does not pair, move or share addresses. After a successful send
-it remembers one pairing per namespace using hashed identifiers in
+it remembers one pairing per recipient namespace using hashed identifiers in
 `$XDG_STATE_HOME/omarchy-suprowire` (normally `~/.local/state/omarchy-suprowire`).
 Deleting this directory clears those preferences. Replaced pairings
 automatically stop matching.
@@ -148,8 +165,9 @@ Selection, clipboard and region capture run only when you request them.
 Draft text travels over standard input. Screenshots are held in a private
 directory under `$XDG_RUNTIME_DIR/suprowire-omarchy` and removed when
 discarded or sent. After a crash, the next capture removes leftover
-regions older than one hour. The configured SuproWire server receives the
-content you send and its operator can read it. Check the preview for secrets.
+regions older than one hour. SuproWire encrypts messages and attachments
+end to end. Cloud sees addresses, timestamps and sizes. The recipient's
+chat and AI model can read the message. Check the preview for secrets.
 
 ## Update and removal
 
@@ -178,15 +196,15 @@ python3 -B tests/integration.py
 
 Integration tests use temporary accounts, loopback servers and simulated
 capture tools. They never send to your configured chats. With SuproWire
-1.6.x on PATH the suite also tests two servers sharing a namespace.
+1.6.0 or later on PATH the suite also tests two servers sharing a namespace.
 
 To test an upgrade, put the 1.3.0 binaries on PATH and point
-`SUPROWIRE_UPGRADE_BIN` at the directory containing the 1.6.1 client.
+`SUPROWIRE_UPGRADE_BIN` at the directory containing the 1.7.0 client.
 The test keeps the 1.3.0 server running and verifies that the original
 sender can still reach its contacts after the client upgrades the database.
 
 ```sh
-PATH="/path/to/1.3.0/bin:$PATH" SUPROWIRE_UPGRADE_BIN=/path/to/1.6.1/bin \
+PATH="/path/to/1.3.0/bin:$PATH" SUPROWIRE_UPGRADE_BIN=/path/to/1.7.0/bin \
   python3 -B tests/integration.py
 ```
 

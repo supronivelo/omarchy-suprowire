@@ -45,7 +45,7 @@ Ui.BarWidget {
   readonly property bool lightPanel: Util.luminance(Commons.Color.popups.background) > 0.3
   readonly property color wireBlue: lightPanel ? "#265cfa" : "#709bff"
   readonly property color wireMint: lightPanel ? "#00765f" : "#5deec6"
-  readonly property var book: Model.directory(agents, contacts.routes, contacts.presence)
+  readonly property var book: Model.directory(agents, contacts.routes, contacts.presence, contacts.remote)
   readonly property var choices: book.choices
   readonly property var sources: book.entries[recipient] ? book.entries[recipient].sources : []
   readonly property string senderRef: sources.indexOf(sender) >= 0 ? Model.senderKey(Model.find(agents, sender)) : ""
@@ -165,7 +165,7 @@ Ui.BarWidget {
   function checkDelivery() {
     if (!lastId || delivery.running || locked) return
     delivery.mid = lastId
-    delivery.start(["delivery", lastFrom, lastId])
+    delivery.start(Model.deliveryArgs(lastFrom, lastId, lastTarget))
   }
 
   Component.onCompleted: Qt.callLater(function(){ if (root.period > 0) root.refresh() })
@@ -210,7 +210,7 @@ Ui.BarWidget {
       root.hiddenNamespaces = Model.hiddenNames(data.ambiguous)
       root.agents = data.ok && Array.isArray(data.agents)
         ? data.agents.filter(function(row){return row && Model.address(row.agent)}) : []
-      root.contacts = root.opened && data.ok ? {routes:data.routes, presence:data.presence} : ({})
+      root.contacts = root.opened && data.ok ? {routes:data.routes, presence:data.presence, remote:data.remote} : ({})
       root.remembered = root.opened && data.ok && data.remembered ? data.remembered : ({})
     }
   }

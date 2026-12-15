@@ -15,7 +15,7 @@ Rectangle {
   readonly property bool canPick: entry.sources.length > 0
   readonly property string client: row.client === "codex" ? "Codex" : row.client === "claude" ? "Claude Code" : ""
   readonly property string project: Model.clean(row.project)
-  readonly property string detail: row.team ? strings.t("team")
+  readonly property string detail: row.remote ? strings.t("ownAgent") : row.team ? strings.t("team")
     : [client, project].filter(Boolean).join(" · ")
   readonly property string connection: Model.status(row)
   readonly property string diagnostic: Model.statusDetail(row)

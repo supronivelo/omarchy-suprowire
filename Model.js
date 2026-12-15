@@ -42,7 +42,7 @@ function status(row) {
 
 // Keep the receiver's diagnostic state separate from the connection label.
 function statusDetail(row) {
-  if (row.team) return row.state === "unknown" ? "unavailable" : ""
+  if (row.team || row.remote) return row.state === "unknown" ? "unavailable" : ""
   if (row.local && row.state === "online") {
     if (row.route === "desktop_blocked") return "desktop_blocked"
     return ready(row) ? "ready" : "unverified"
@@ -67,8 +67,19 @@ function allowed(contacts, sender) {
   }) : []
 }
 
+function ownRemote(sender, target) {
+  return address(sender) && address(target) && namespaceOf(sender) !== namespaceOf(target)
+    && sender.split("/")[0] === target.split("/")[0]
+}
+
+function deliveryArgs(ref, mid, target) {
+  const args = ["delivery", ref, mid]
+  if (ownRemote(ref.split("@")[0], target)) args.push(target)
+  return args
+}
+
 // Presence describes an existing contact. It can never create a route.
-function directory(agents, routes, presence) {
+function directory(agents, routes, presence, remote) {
   const groups = []
   const byNamespace = Object.create(null)
   const entries = Object.create(null)
@@ -77,12 +88,12 @@ function directory(agents, routes, presence) {
     const ns = namespaceOf(row.agent)
     let group = byNamespace[ns]
     if (!group) {
-      group = { ns, people:[], senders:0, online:0, total:0 }
+      group = { ns, people:[], senders:0, reachable:false, online:0, total:0 }
       byNamespace[ns] = group
       groups.push(group)
     }
     // Older servers can list a contact without reporting its connection.
-    if (!row.team || row.state !== "unknown") group.total++
+    if (!(row.team || row.remote) || row.state !== "unknown") group.total++
     if (connected(row)) group.online++
     if (senderKey(row)) group.senders++
     const entry = { row, ns, sources:[], agent:row.agent }
@@ -90,17 +101,31 @@ function directory(agents, routes, presence) {
     entries[row.agent] = entry
     return entry
   }
+  function link(row, target, across) {
+    const state = presence && presence[target]
+    // Preserve the richer status of our own receiver when it is also a contact.
+    const entry = entries[target] || add({agent:target, team:!across, remote:across,
+      state:state === "online" || state === "offline" ? state : "unknown"})
+    if (across) {
+      if (entry.row.creation_type === "automatic" || entry.row.state === "replies_only") return
+      if (entry.sources.length && namespaceOf(entry.sources[0]) === entry.ns) return
+    }
+    if (entry.sources.indexOf(row.agent) < 0) entry.sources.push(row.agent)
+    byNamespace[entry.ns].reachable = true
+  }
   for (const row of agents) if (row && address(row.agent) && !entries[row.agent]) add(row)
   for (const row of agents) {
     const key = senderKey(row)
     if (!key || !routes) continue
-    for (const target of allowed(routes[key], row.agent)) {
-      const state = presence && presence[target]
-      // Preserve the richer status of our own receiver when it is also a contact.
-      const entry = entries[target] || add({agent:target, team:true,
-        state:state === "online" || state === "offline" ? state : "unknown"})
-      if (entry.sources.indexOf(row.agent) < 0) entry.sources.push(row.agent)
-    }
+    for (const target of allowed(routes[key], row.agent)) link(row, target, false)
+  }
+  // Only a separate Cloud grant can add remote destinations. Prefer direct contacts.
+  for (const row of agents) {
+    const key = senderKey(row)
+    if (!key || !remote || !Array.isArray(remote[key])) continue
+    if (row.creation_type === "automatic" || row.state === "replies_only") continue
+    for (const target of remote[key].slice(0, 512))
+      if (ownRemote(row.agent, target)) link(row, target, true)
   }
   groups.sort(function(a,b) {
     return Number(b.senders > 0) - Number(a.senders > 0)
@@ -127,7 +152,8 @@ function listing(groups, query, folded) {
     const people = q ? group.people.filter(function(p) { return p.search.indexOf(q) >= 0 }) : group.people
     if (!people.length) continue
     const ns = group.ns
-    const collapsed = !q && (typeof folded[ns] === "boolean" ? folded[ns] : !group.online && !group.senders)
+    const needsSender = !group.senders && !group.reachable
+    const collapsed = !q && (typeof folded[ns] === "boolean" ? folded[ns] : !group.online && needsSender)
     result.push({header:true, ns, online:group.online, total:group.total, collapsed})
     if (collapsed) continue
     const automatic = []
@@ -141,7 +167,7 @@ function listing(groups, query, folded) {
       result.push({header:true, automatic:true, ns, foldKey, total:automatic.length, collapsed:hidden})
       if (!hidden) for (const person of automatic) result.push(person)
     }
-    if (!group.senders) result.push({connect:true, ns})
+    if (needsSender) result.push({connect:true, ns})
   }
   return result
 }

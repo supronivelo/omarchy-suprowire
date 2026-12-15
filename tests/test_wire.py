@@ -20,6 +20,8 @@ import wire
 ME = "alice/shop/code"
 PEER = "bob/shop/api"
 IDENTITY = dict(agent=ME, namespace="shop", agent_id=11, namespace_id=22, contacts=[dict(agent=PEER)])
+TARGET = "alice/studio/code"
+REMOTE = dict(IDENTITY, contacts=[dict(agent=TARGET, state="online")], truncated=False)
 
 
 class WireTest(unittest.TestCase):
@@ -346,6 +348,171 @@ else:
             self.assertEqual(wire.delivery(self.ref, mid), {"stage": "delivered"})
             with self.assertRaises(wire.WireError):
                 wire.delivery(self.ref, str(uuid4()))
+
+    def test_desktop_routes_anchored_to_main_pairing(self):
+        key, mid = str(uuid4()), str(uuid4())
+        generation = wire.sender(ME)["generation"]
+        rows = [dict(agent=ME, state="online", current=False, client="codex", project="demo")]
+        receipt = dict(source=ME, message=dict(sender="alice/studio/reply", recipient=TARGET, id=mid))
+        report = dict(message_id=mid, recipient=TARGET, delivered_at="2026-01-02T03:04:05+00:00")
+        self.fake(f"""
+args = sys.argv[1:]
+if args == ["status"]:
+    print({json.dumps(dict(bindings=rows))!r})
+elif args == ["--version"]:
+    print("suprowire 1.7.0")
+elif args == ["--profile", {str(self.profile)!r}, "contacts"]:
+    print({json.dumps(IDENTITY)!r})
+else:
+    assert args[:2] == ["desktop", {generation!r}]
+    if args[2:] == ["contacts"]:
+        print({json.dumps(REMOTE)!r})
+    elif args[2:] == ["delivery", {mid!r}]:
+        print({json.dumps(report)!r})
+    else:
+        assert args[2:] == ["send", {TARGET!r}, "--from", {ME!r}, "--idempotency-key", {key!r}]
+        assert sys.stdin.buffer.read() == b"private"
+        print({json.dumps(receipt)!r})
+""")
+        before = self.invoke("directory")
+        self.assertFalse(before["partial"])
+        self.assertEqual(before["routes"], {self.ref: [PEER]})
+        self.assertEqual(before["remote"], {self.ref: [TARGET]})
+        self.assertEqual(before["presence"], {TARGET: "online"})
+        for secret in (generation, "https://", str(self.root)):
+            self.assertNotIn(secret, str(before))
+        self.assertEqual(self.invoke("send", self.ref, TARGET, key, body=b"private"),
+                         {"ok": True, "id": mid})
+        self.assertEqual(self.invoke("directory")["remembered"], {"studio": self.ref})
+        self.assertEqual(self.invoke("delivery", self.ref, mid, TARGET), {"ok": True, "stage": "delivered"})
+        self.assertFalse(self.invoke("delivery", self.ref, mid, "alice/studio/other")["ok"])
+
+    def test_desktop_compatibility_and_closed_panel(self):
+        row = dict(agent=ME, current=False, client="codex", project="demo")
+        for version in (b"suprowire 1.6.1", b"suprowire 1.7.0-rc.1", b"unexpected"):
+            with (patch.object(wire, "binary"), patch.object(wire, "output", return_value=version) as output,
+                  patch.object(wire, "client", return_value=dict(bindings=[row])),
+                  patch.object(wire, "contacts", return_value={PEER: "offline"}),
+                  patch.object(wire, "remote_contacts") as remote):
+                wire.status()
+                output.assert_not_called()
+                result = wire.directory()
+                output.assert_called_once_with("--version", timeout=1)
+                remote.assert_not_called()
+                self.assertEqual(result["routes"], {self.ref: [PEER]})
+                self.assertNotIn("remote", result)
+                self.assertFalse(result["partial"])
+
+    def test_desktop_contacts_fail_closed_and_preserve_local(self):
+        row = dict(agent=ME, current=False, client="codex", project="demo")
+        for fields, partial in [
+            (dict(contacts=[]), False),  # no grant
+            (dict(agent_id=12), True),
+            (dict(truncated="no"), True),
+            (dict(contacts=[dict(agent="bob/studio/code", state="online")]), True),
+            (dict(contacts=[dict(agent="alice/shop/other", state="online")]), True),
+            (dict(contacts=[dict(agent=TARGET, state="<private>")]), True),
+        ]:
+            with (self.subTest(fields=fields), patch.object(wire, "binary"),
+                  patch.object(wire, "desktop_supported", return_value=True),
+                  patch.object(wire, "client", side_effect=[dict(bindings=[row]), IDENTITY, REMOTE | fields])):
+                result = wire.directory()
+                self.assertEqual(result["partial"], partial)
+                self.assertEqual(result["routes"], {self.ref: [PEER]})
+                self.assertNotIn("remote", result)
+                self.assertEqual(result["presence"], {})
+
+    def test_desktop_conflicts_and_native_priority(self):
+        self.connection.execute("INSERT INTO bindings VALUES (?,?,?,?,?,?,?,?,?,?)", (
+            "alice/app/code", "claude", "app", 12, 23, str(self.profile), str(uuid4()), str(uuid4()),
+            "waiting", "https://two.test",
+        ))
+        self.connection.commit()
+        rows = [dict(agent=a, current=False, client=c, project="demo")
+                for a, c in ((ME, "codex"), ("alice/app/code", "claude"))]
+        native = "alice/shop/local"
+
+        def extra(main, *, timeout):
+            if main["agent"] == ME:
+                return {TARGET: "online", "alice/qa": "offline"}, True
+            return {TARGET: "online", native: "online"}, False
+
+        with (patch.object(wire, "binary"), patch.object(wire, "desktop_supported", return_value=True),
+              patch.object(wire, "client", return_value=dict(bindings=rows)),
+              patch.object(wire, "contacts", side_effect=lambda m, **kw: {native: None} if m["agent"] == ME else {}),
+              patch.object(wire, "remote_contacts", side_effect=extra)):
+            result = wire.directory()
+            self.assertTrue(result["partial"])  # truncated
+            self.assertIn("studio", result["ambiguous"])
+            self.assertEqual(result["remote"], {self.ref: ["alice/qa"]})
+            self.assertEqual(result["presence"], {"alice/qa": "offline"})
+            self.assertEqual(result["routes"][self.ref], [native])
+            # A timeout must not make a conflicting remote address look unique.
+            def outage(main, *, timeout):
+                if main["agent"] == ME:
+                    return {TARGET: "online"}, False
+                raise wire.WireError("timeout")
+            with patch.object(wire, "remote_contacts", side_effect=outage):
+                limited = wire.directory()
+                self.assertTrue(limited["partial"])
+                self.assertNotIn("remote", limited)
+                self.assertEqual(limited["routes"][self.ref], [native])
+            self.connection.execute("UPDATE bindings SET origin='https://one.test'")
+            self.connection.commit()
+            self.assertNotIn(native, str(wire.directory()["remote"]))
+
+    def test_remote_send_rechecks_grant_and_organization_before_write(self):
+        with (patch.object(wire, "desktop_supported", return_value=True), patch.object(sys, "stdin") as stdin,
+              patch.object(wire, "client", return_value=dict(REMOTE, contacts=[])) as cli):
+            for ref, target in [(ME, TARGET), (self.ref, "bob/studio/code"), (self.ref, TARGET)]:
+                stdin.buffer = io.BytesIO(b"private")
+                with self.assertRaisesRegex(wire.WireError, "recipient"):
+                    wire.send(ref, target, str(uuid4()))
+            cli.assert_called_once_with("desktop", wire.sender(ME)["generation"], "contacts", timeout=12)
+
+            def switch(*args, **kwargs):
+                self.connection.execute("INSERT INTO accounts VALUES ('studio','https://two.test')")
+                self.connection.commit()
+                return REMOTE
+
+            cli.side_effect = switch
+            stdin.buffer = io.BytesIO(b"private")
+            with self.assertRaisesRegex(wire.WireError, "ambiguous"):
+                wire.send(self.ref, TARGET, str(uuid4()))
+            self.assertEqual(cli.call_count, 2)
+
+    def test_large_ledger_withholds_remote_without_losing_local_contacts(self):
+        self.connection.executemany("INSERT INTO accounts VALUES (?,?)",
+                                    [(f"space{i}", "https://two.test") for i in range(wire.MAX_ROWS)])
+        self.connection.commit()
+        row = dict(agent=ME, current=False, client="codex", project="demo")
+        with (patch.object(wire, "binary"), patch.object(wire, "client", side_effect=[dict(bindings=[row]), IDENTITY]),
+              patch.object(wire, "remote_contacts") as extra):
+            result = wire.directory()
+            self.assertTrue(result["partial"])
+            self.assertEqual(result["routes"], {self.ref: [PEER]})
+            extra.assert_not_called()
+            with self.assertRaisesRegex(wire.WireError, "ambiguous"):
+                wire.sender(self.ref, TARGET)
+
+    def test_remote_screenshot_and_mismatched_receipts(self):
+        key, mid = str(uuid4()), str(uuid4())
+        generation = wire.sender(ME)["generation"]
+        for source, author in [(ME, "alice/studio/reply"), ("alice/shop/other", "alice/studio/reply"),
+                               (ME, "bob/studio/reply"), (ME, ME), (ME, TARGET)]:
+            result = dict(source=source, message=dict(sender=author, recipient=TARGET, id=mid))
+            with (patch.object(wire, "desktop_supported", return_value=True), patch.object(sys, "stdin") as stdin,
+                  patch("capture.screenshot_path", return_value=self.root / "image.png"),
+                  patch.object(wire, "client", side_effect=[REMOTE, result]) as cli):
+                stdin.buffer = io.BytesIO()
+                if source == ME and author == "alice/studio/reply":
+                    self.assertEqual(wire.send(self.ref, TARGET, key, "shot"), {"id": mid})
+                else:
+                    with self.assertRaisesRegex(wire.WireError, "uncertain"):
+                        wire.send(self.ref, TARGET, key, "shot")
+                cli.assert_called_with("desktop", generation, "send", TARGET, "--from", ME,
+                                       "--idempotency-key", key, "--file", str(self.root / "image.png"),
+                                       body=b"", timeout=35)
 
 
 if __name__ == "__main__":

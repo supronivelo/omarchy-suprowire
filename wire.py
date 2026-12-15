@@ -58,7 +58,7 @@ def binary():
     return exe
 
 
-def client(*args, body=b"", timeout=12):
+def output(*args, body=b"", timeout=12):
     """Budget each child independently, including pipe I/O in directory workers."""
     deadline = time.monotonic() + timeout
     with subprocess.Popen(
@@ -93,9 +93,22 @@ def client(*args, body=b"", timeout=12):
         finally:
             if proc.poll() is None:
                 proc.kill()
-    result = json.loads(data)
+    return data
+
+
+def client(*args, body=b"", timeout=12):
+    result = json.loads(output(*args, body=body, timeout=timeout))
     require(isinstance(result, dict))
     return result
+
+
+def desktop_supported(timeout=1):
+    try:
+        version = output("--version", timeout=timeout).strip()
+    except (WireError, OSError):
+        return False
+    match = re.fullmatch(rb"suprowire (\d{1,5})\.(\d{1,5})\.(\d{1,5})", version)
+    return bool(match and tuple(map(int, match.groups())) >= (1, 7, 0))
 
 
 def address(value):
@@ -104,6 +117,11 @@ def address(value):
 
 def namespace(agent):
     return agent.split("/")[1] if agent.count("/") == 2 else "default"
+
+
+def own_remote(main, target):
+    return (address(target) and namespace(target) != main["namespace"]
+            and target.split("/")[0] == main["agent"].split("/")[0])
 
 
 def uuid(value):
@@ -119,7 +137,7 @@ def database():
     return state.absolute() / "bindings.db"
 
 
-def bindings():
+def bindings(origins=None):
     """Only the CLI opens a profile. Obtain its path from the paired chat ledger."""
     path = database()
     directory, db = path.parent.lstat(), path.lstat()
@@ -132,13 +150,15 @@ def bindings():
         require(conn.execute("PRAGMA user_version").fetchone()[0] in (6, 7), "schema")
         # Schema 7 lets several organizations use one namespace. Match the
         # client's unique_origin check before using an address as a lookup key.
-        ambiguous = {row[0] for row in conn.execute("""
-            SELECT namespace FROM (
-                SELECT namespace, origin FROM accounts
-                UNION SELECT namespace, origin FROM bindings
-            ) GROUP BY namespace HAVING count(*) > 1 LIMIT ?
+        servers = "SELECT namespace, origin FROM accounts UNION SELECT namespace, origin FROM bindings"
+        ambiguous = {row[0] for row in conn.execute(f"""
+            SELECT namespace FROM ({servers}) GROUP BY namespace HAVING count(*) > 1 LIMIT ?
         """, (MAX_ROWS + 1,))}
         require(len(ambiguous) <= MAX_ROWS)
+        if origins is not None:
+            # Keep organization pins private. Do not change the columns hashed by binding().
+            origins.update(conn.execute(f"SELECT namespace, min(origin) FROM ({servers}) "
+                                        "GROUP BY namespace LIMIT ?", (MAX_ROWS + 1,)))
         conn.row_factory = sqlite3.Row
         rows = conn.execute("""
             SELECT agent, host, namespace, agent_id, namespace_id, profile, generation
@@ -178,7 +198,7 @@ def binding(row):
     return dict(row, pin=pin)
 
 
-def snapshot():
+def snapshot(origins=None):
     binary()
     if not database().exists():
         return dict(agents=[], unavailable=0, ambiguous=[]), {}
@@ -187,7 +207,7 @@ def snapshot():
     unavailable = overview.get("unavailable_accounts", 0)
     require(type(unavailable) is int and 0 <= unavailable <= MAX_ROWS)
     require(isinstance(rows, list) and len(rows) <= MAX_ROWS)
-    mains, ambiguous = bindings()
+    mains, ambiguous = bindings(origins)
     # Status can predate our read transaction. The CLI marks namespaces
     # shared by multiple organizations with a server on every affected row.
     for row in rows:
@@ -228,18 +248,35 @@ def status():
     return snapshot()[0]
 
 
-def sender(reference):
+def sender(reference, remote=None):
     agent, sep, pin = reference.partition("@")
     require(address(agent), "sender")
-    mains, ambiguous = bindings()
+    origins = {} if remote is not None else None
+    mains, ambiguous = bindings(origins)
     require(namespace(agent) not in ambiguous, "ambiguous")
     main = mains.get(agent)
     require(main and (not sep or pin == main["pin"]), "sender")
+    if remote is not None:
+        require(sep and own_remote(main, remote), "recipient")
+        ns = namespace(remote)
+        require(len(origins) <= MAX_ROWS, "ambiguous")
+        origin = origins[main["namespace"]]
+        require(origin and ns not in ambiguous and origins.get(ns, origin) == origin, "ambiguous")
     return main
 
 
 def contacts(main, *, timeout=12):
     identity = client("--profile", main["profile"], "contacts", timeout=timeout)
+    return checked_contacts(main, identity)
+
+
+def remote_contacts(main, *, timeout=12):
+    identity = client("desktop", main["generation"], "contacts", timeout=timeout)
+    require(type(identity.get("truncated")) is bool)
+    return checked_contacts(main, identity, remote=True), identity["truncated"]
+
+
+def checked_contacts(main, identity, *, remote=False):
     for field in ("agent", "namespace", "agent_id", "namespace_id"):
         require(type(identity.get(field)) is type(main[field]) and identity[field] == main[field], "sender")
     rows = identity.get("contacts")
@@ -248,58 +285,122 @@ def contacts(main, *, timeout=12):
     for row in rows:
         require(isinstance(row, dict))
         target = row.get("agent")
-        require(address(target) and namespace(target) == main["namespace"] and target != main["agent"])
-        # Older servers return only the address. Missing presence never blocks a send.
         state = row.get("state")
+        if remote:
+            require(own_remote(main, target) and state in ("online", "offline"))
+        else:
+            require(address(target) and namespace(target) == main["namespace"] and target != main["agent"])
+        # Older servers return only the address. Missing presence never blocks a send.
         result[target] = state if state in ("online", "offline") else None
     return result
 
 
 def directory():
     """Only opened panels need the contacts reachable from each local sender."""
-    summary, mains = snapshot()
+    origins = {}
+    summary, mains = snapshot(origins)
     senders = [mains[row["agent"]] for row in summary["agents"] if row["sender"]]
-    routes, presence = {}, {}
+    routes, remote, presence, remembered = {}, {}, {}, {}
     partial = bool(summary["unavailable"] or None in mains.values()
                    or len(senders) > DIRECTORY_PROFILES)
-    result = dict(**summary, routes=routes, presence=presence, partial=False)
-    # Leave room for the envelope, sender preferences and trailing newline.
-    remaining = MAX_JSON - len(json.dumps(result, separators=(",", ":"))) - 65536
+    result = dict(**summary, routes=routes, presence=presence, remembered=remembered, partial=False)
+    remaining = MAX_JSON - len(json.dumps(result, separators=(",", ":"))) - 1024
     deadline = time.monotonic() + DIRECTORY_SECONDS
 
-    def lookup(main):
+    def lookup(main, method):
         left = deadline - time.monotonic()
         if left <= 0:
             return None
         try:
-            return contacts(main, timeout=min(left, CONTACT_SECONDS))
+            return method(main, timeout=min(left, CONTACT_SECONDS))
         except (WireError, OSError, ValueError, TypeError, RecursionError):
             return None
 
-    # Keep whole route lists. A verified empty list is different from a failed lookup.
+    def record(table, ref, found):
+        nonlocal partial, remaining
+        # Charge for whole routes and only for newly reported statuses and preferences.
+        targets = list(found)
+        added = {a: state for a, state in found.items() if state and a not in presence}
+        spaces = {namespace(ref)} if table is routes else {namespace(t) for t in targets}
+        saved = {ns: ref for ns in spaces if ns not in remembered and preferences.matches(ns, ref)}
+        size = len(json.dumps({ref: targets}, separators=(",", ":"))) - 2 + bool(table)
+        for extra, current in ((added, presence), (saved, remembered)):
+            if extra:
+                size += len(json.dumps(extra, separators=(",", ":"))) - 2 + bool(current)
+        if size > remaining:
+            partial = True
+            return
+        remaining -= size
+        table[ref] = targets
+        presence.update(added)
+        remembered.update(saved)
+
+    # Local contacts get first use of the shared time and response budgets.
     batch = senders[:DIRECTORY_PROFILES]
     with ThreadPoolExecutor(max_workers=DIRECTORY_WORKERS) as pool:
-        for main, found in zip(batch, pool.map(lookup, batch)):
+        for main, found in zip(batch, pool.map(lambda m: lookup(m, contacts), batch)):
             if found is None:
                 partial = True
                 continue
             ref = main["agent"] + "@" + main["pin"]
-            targets = list(found)
-            # Charge for each full route list, but only once per reported status.
-            added = {a: state for a, state in found.items() if state and a not in presence}
-            size = len(json.dumps({ref: targets}, separators=(",", ":"))) - 2 + bool(routes)
-            if added:
-                size += len(json.dumps(added, separators=(",", ":"))) - 2 + bool(presence)
-            if size > remaining:
+            record(routes, ref, found)
+
+        # The same recipient name can occur in two organizations, even when
+        # neither workspace has a local profile. Collect both before publishing.
+        left = deadline - time.monotonic()
+        if routes and (len(origins) > MAX_ROWS or left <= 0):
+            # Never use a partial organization index to resolve remote recipients.
+            partial = True
+        elif routes and desktop_supported(timeout=min(1, left)):
+            native = {a for targets in routes.values() for a in targets}
+            hidden = set(summary["ambiguous"])
+            local = set(origins)
+            # If a second organization cannot answer, a remote-only name
+            # might cease to be unique when it comes back. Keep known local
+            # workspaces and hide uncertain destinations for that owner.
+            incomplete, truncated_refs = {}, set()
+            pending = {}
+            sources = [mains[ref.partition("@")[0]] for ref in routes]
+            for ref, answer in zip(routes, pool.map(lambda m: lookup(m, remote_contacts), sources)):
+                if answer is None:
+                    partial = True
+                    continue
+                found, truncated = answer
+                if truncated:
+                    truncated_refs.add(ref)
+                    partial = True
+                origin = origins.get(namespace(ref))
+                if not origin:
+                    partial = True
+                    continue
+                for target in found:
+                    ns = namespace(target)
+                    if origins.setdefault(ns, origin) != origin:
+                        hidden.add(ns)
+                pending[ref] = found
+            # Make remote-only conflicts visible even when all lookups succeeded.
+            for main in senders:
+                ref = main["agent"] + "@" + main["pin"]
+                if ref not in pending or ref in truncated_refs:
+                    owner = main["agent"].split("/")[0]
+                    incomplete.setdefault(owner, set()).add(origins.get(main["namespace"]))
+            notices = sorted(hidden)[:MAX_ROWS]
+            cost = len(json.dumps(notices, separators=(",", ":")))
+            if cost <= remaining:
+                result["ambiguous"] = notices
+                remaining -= cost
+            else:
                 partial = True
-                continue
-            remaining -= size
-            routes[ref] = targets
-            presence.update(added)
+            for ref, found in pending.items():
+                other_unknown = incomplete.get(ref.split("/")[0], set()) - {origins[namespace(ref)]}
+                extra = {a: state for a, state in found.items()
+                         if a not in native and namespace(a) not in hidden
+                         and (not other_unknown or namespace(a) in local)}
+                if extra:
+                    record(remote, ref, extra)
     result["partial"] = partial
-    result["remembered"] = {
-        namespace(ref): ref for ref in routes if preferences.matches(namespace(ref), ref)
-    }
+    if remote:
+        result["remote"] = remote
     return result
 
 
@@ -315,32 +416,48 @@ def send(reference, target, key, screenshot=None):
     finally:
         signal.alarm(0)
     require(len(text) <= 16000 and "\0" not in text and (text.strip() or (screenshot and not text)), "message")
-    main = sender(reference)
-    require(target in contacts(main), "recipient")
-    args = ["--profile", main["profile"], "send", target, "--idempotency-key", key]
+    remote = target if namespace(reference) != namespace(target) else None
+    main = sender(reference, remote)
+    if remote:
+        require(desktop_supported() and target in remote_contacts(main)[0], "recipient")
+        args = ["desktop", main["generation"], "send", target, "--from", main["agent"]]
+    else:
+        require(target in contacts(main), "recipient")
+        args = ["--profile", main["profile"], "send", target]
+    args.extend(["--idempotency-key", key])
     if screenshot is not None:
         from capture import CaptureError, screenshot_path
         try:
             args.extend(["--file", str(screenshot_path(screenshot))])
         except CaptureError:
             raise WireError("screenshot") from None
-    require(sender(reference) == main, "sender")
+    require(sender(reference, remote) == main, "sender")
     try:
         result = client(*args, body=body, timeout=35)
         message = result.get("message")
         require(isinstance(message, dict) and uuid(message.get("id")))
-        require(message.get("sender") == main["agent"] and message.get("recipient") == target)
-        preferences.remember(main["namespace"], main["agent"] + "@" + main["pin"])
+        require(message.get("recipient") == target)
+        author = message.get("sender")
+        if remote:
+            require(result.get("source") == main["agent"] and own_remote(main, author)
+                    and namespace(author) == namespace(target) and author != target)
+        else:
+            require(author == main["agent"])
+        preferences.remember(namespace(target), main["agent"] + "@" + main["pin"])
         return dict(id=message["id"])
     except (WireError, OSError, ValueError, RecursionError):
         # A failed receipt is not evidence that the server discarded the message.
         raise WireError("uncertain") from None
 
 
-def delivery(reference, mid):
+def delivery(reference, mid, remote=None):
     require(uuid(mid), "invalid")
-    main = sender(reference)
-    data = client("--profile", main["profile"], "delivery", mid)
+    main = sender(reference, remote)
+    if remote:
+        data = client("desktop", main["generation"], "delivery", mid)
+        require(data.get("recipient") == remote)
+    else:
+        data = client("--profile", main["profile"], "delivery", mid)
     require(data.get("message_id") == mid)
     for field, stage in (("reply_in_thread_at", "replied"), ("read_at", "read"),
                          ("delivered_at", "delivered"), ("created_at", "saved")):
@@ -361,8 +478,8 @@ def run(args):
             return dict(contacts=list(contacts(sender(reference))))
         case ["send", ref, target, key, *files] if len(files) <= 1:
             return send(ref, target, key, *files)
-        case ["delivery", reference, mid]:
-            return delivery(reference, mid)
+        case ["delivery", reference, mid, *targets] if len(targets) <= 1:
+            return delivery(reference, mid, *targets)
     raise WireError("invalid")
 
 
