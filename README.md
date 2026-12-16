@@ -206,6 +206,11 @@ Your SuproWire client, pairings and server stay in place.
 
 ## Development
 
+For each release, follow the [release checklist](AGENTS.md#release-checklist).
+Check the description and both preview sizes in the
+[Omarchy Marketplace](https://plugins.omarchy.org/plugin.html?id=supronivelo.suprowire)
+and request an update if anything is outdated.
+
 ```sh
 omarchy plugin validate .
 omarchy agent look plugin .
