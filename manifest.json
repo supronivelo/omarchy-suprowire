@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "supronivelo.suprowire",
   "name": "SuproWire",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "author": "Supro Nivelo",
   "license": "Apache-2.0",
-  "description": "See pending questions from Codex and Claude Code, browse agents and send text or a screen region.",
+  "description": "Track agent activity, open questions from Codex and Claude Code, and send text or a screen region.",
   "kinds": [
     "bar-widget"
   ],
@@ -14,7 +14,7 @@
   },
   "barWidget": {
     "displayName": "SuproWire",
-    "description": "Pending questions, agent connections and Send to Agent",
+    "description": "Agent activity, pending questions and Send to Agent",
     "category": "AI",
     "allowMultiple": false,
     "defaultSection": "right",

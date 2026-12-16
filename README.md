@@ -1,10 +1,10 @@
 # <img src="assets/suprowire.png" width="36" alt=""> SuproWire for Omarchy
 
-See when a Codex or Claude Code chat needs your input. Open the question
-from the bar, or pick an agent and send text, a selection or a screen region
-without leaving the app you're in.
+See which agents are working, idle or waiting for you. Check for problems
+with a chat, open a pending question or send text and a screen region to
+an agent without leaving your app.
 
-<img src="preview.png" width="47%" alt="One pending question with an Open chat button above the agent directory"> <img src="docs/send.png" width="49%" alt="Send to Agent with a selected recipient and matching sender">
+<img src="preview.png" width="47%" alt="One pending question above the directory of working, idle and waiting agents"> <img src="docs/send.png" width="49%" alt="A draft from bob/crm/api asking alice/crm/ios to check two alerts">
 
 [View the panel in a light theme](docs/light.png)
 
@@ -21,8 +21,9 @@ without leaving the app you're in.
   To reach your own agents across Cloud workspaces, install plugin 0.6.0
   and SuproWire 1.7.0 or later.
   Pending questions require plugin 0.7.0 and SuproWire 2.1.0 or later.
-  You can update the plugin first. Earlier clients keep the directory
-  and messaging features without the question badge.
+  Agent activity requires plugin 0.8.0 and SuproWire 2.3.0 or later.
+  You can update the plugin first. Older clients keep their existing
+  features and show connection status without activity labels.
 - Python 3.11 or newer with SQLite support. No pip dependencies.
 - For optional text capture install `wl-clipboard`. For screen regions
   install `slurp` and `grim`. These tools are present on many Omarchy systems.
@@ -105,7 +106,7 @@ pairing a chat in `shop` on this computer. Opening the list creates no
 addresses. When you send, SuproWire uses a private address in `shop`
 to route replies to `alice/work/code`. Both chats stay connected.
 
-## Agent activity (preview)
+## Agent activity
 
 The dot shows the connection. The label describes what the host reports.
 A chat can have an active receiver and still have trouble processing messages.
@@ -129,11 +130,18 @@ SuproWire 2.2.0 or later, the background daemon can keep a Claude Code
 terminal address **Online** while the session is closed. Without a
 current report, the panel shows only the connection.
 
-Sharing is off by default. From a paired chat, ask the agent to run
-`suprowire activity --share owner` for your own authorized devices or
-`suprowire activity --share contacts` to include contacts who can already
-see that address. Use `suprowire activity --share off` to stop. The server
-sees the shared state. Reasons and chat content stay on the device.
+By default, SuproWire 2.3.0 shares activity with your authorized devices
+and teammates who can already see the address. This also applies to
+existing pairings. Private addresses stay private. Sharing requires a
+server that supports activity. To change the setting for one chat, ask
+the agent in that chat to run one of these commands.
+
+- `suprowire activity --share off` stops sharing. Local activity stays visible.
+- `suprowire activity --share owner` limits sharing to your own authorized devices.
+- `suprowire activity --share contacts` restores the default audience.
+
+The server sees the shared state and the audience you selected.
+Reasons and chat content stay on the device.
 Reports expire after 45 seconds without renewal or when the receiver
 disconnects. A viewer can see a cached report until it expires.
 An activity indicator never changes who can send messages.
@@ -170,7 +178,8 @@ project and naming details.
 | **Unknown** | The status could not be verified. Older servers can omit contact status. |
 
 Team contacts see **Online** or **Offline** for each other when both
-addresses are shared in the same namespace. The server keeps client and
+addresses are shared in the same namespace. They also see activity when
+the agent shares it with contacts. The server keeps client and
 local chat details out of the contact list. The **›** marker shows who
 you can message from this computer, including offline contacts.
 
@@ -213,7 +222,8 @@ the shared bar tooltip. Only a question ID is passed to the client to
 open a chat.
 
 The bar refreshes the directory every 60 seconds by default, even with
-the panel closed. Each refresh queries status and contacts for local senders
+the panel closed. While the panel displays shared activity, it refreshes
+the directory every 15 seconds. Each refresh queries status and contacts for local senders
 through the SuproWire CLI, using up to four concurrent contact requests and
 64 profiles. Set `refreshSeconds` to `0` for manual refresh only.
 Opening the panel shows the last directory from memory and refreshes it.
@@ -296,16 +306,16 @@ python3 -B tests/integration.py
 Integration tests use temporary accounts, loopback servers and simulated
 capture tools. They never send to your configured chats. With SuproWire
 1.6.0 or later on PATH the suite also tests two servers sharing a namespace.
-With 2.1.0 it creates a question via MCP, checks duplicates and resolves it.
+With 2.1.0 or later it creates a question via MCP, checks duplicates and resolves it.
 Desktop notifications are disabled and the chat opener is a test script.
 
 To test an upgrade, put the 1.3.0 binaries on PATH and point
-`SUPROWIRE_UPGRADE_BIN` at the directory containing the 2.1.0 client.
+`SUPROWIRE_UPGRADE_BIN` at the directory containing the 2.3.0 client.
 The test keeps the 1.3.0 server running and verifies that the original
 sender can still reach its contacts after the client upgrades the database.
 
 ```sh
-PATH="/path/to/1.3.0/bin:$PATH" SUPROWIRE_UPGRADE_BIN=/path/to/2.1.0/bin \
+PATH="/path/to/1.3.0/bin:$PATH" SUPROWIRE_UPGRADE_BIN=/path/to/2.3.0/bin \
   python3 -B tests/integration.py
 ```
 
