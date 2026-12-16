@@ -141,6 +141,49 @@ else:
             self.fake(script)
             self.assertEqual(self.invoke("status"), {"ok": False, "error": "failed"})
 
+    def test_activity_is_scoped_to_the_current_generation_and_pin(self):
+        main = wire.sender(ME)
+        row = dict(agent=ME, client="codex", generation=main["generation"],
+                   activity="waiting", activity_reason="approval", session="private", text="private")
+        self.fake(f'assert sys.argv[1:] == ["activity"]; print({json.dumps(dict(bindings=[row]))!r})')
+        self.assertEqual(self.invoke("activity"), dict(ok=True, activity={
+            main["pin"]: dict(activity="waiting", activity_reason="approval")}))
+        self.connection.execute("UPDATE bindings SET generation=?", (str(uuid4()),))
+        self.connection.commit()
+        self.assertEqual(self.invoke("activity"), dict(ok=True, activity={}))
+
+    def test_activity_is_optional_and_unknown_values_are_filtered(self):
+        main = wire.sender(ME)
+        row = dict(agent=ME, client="codex", generation=main["generation"],
+                   activity="untrusted", activity_reason="untrusted")
+        with patch.object(wire, "client", return_value=dict(bindings=[row])):
+            self.assertEqual(wire.activity()["activity"][main["pin"]],
+                             dict(activity="unknown", activity_reason="unknown"))
+        self.fake('import json; assert sys.argv[1:] == ["status"]; print(json.dumps(dict(bindings=[])))')
+        self.assertEqual(self.invoke("activity")["ok"], False)
+        self.assertEqual(self.invoke("directory")["ok"], True)
+
+    def test_directory_checks_presence_scope_lifetime_and_excludes_private_details(self):
+        remote = dict(agent="alice/shop/mac", state="online", client="codex",
+                      activity="working", activity_ttl=33, activity_reason="private")
+        local = dict(remote, agent=ME, project="demo", current=False)
+        peer = dict(agent=PEER, state="online", activity="idle", activity_ttl=30,
+                    activity_reason="private")
+        hidden = [dict(peer, agent=f"bob/shop/a{n}", **fields) for n, fields in enumerate([
+            dict(activity_ttl=True), dict(activity_ttl=0), dict(activity_ttl=46),
+            dict(state="offline"), dict(activity="private")])]
+        with (patch.object(wire, "client", side_effect=[dict(bindings=[local,remote]),
+                  dict(IDENTITY, contacts=[peer]+hidden), dict(REMOTE, contacts=[
+                      dict(agent=TARGET, state="online", activity="waiting", activity_ttl=20)])]),
+              patch.object(wire, "desktop_supported", return_value=True),
+              patch.object(wire, "binary")):
+            data = wire.directory()
+        self.assertEqual(data["activities"], {remote["agent"]:"working", PEER:"idle", TARGET:"waiting"})
+        self.assertNotIn("private", str(data))
+        self.assertTrue(0 < data["validForMs"][TARGET] <= 20000)
+        self.assertEqual(set(data["activities"]), set(data["validForMs"]))
+        self.assertEqual(data["remote"], {self.ref:[TARGET]})
+
     def test_status_filtering(self):
         local = dict(agent=ME, state="online", route="queue_ready", current=False,
                      client="codex", project="<img src=x>\u202e", thread="secret thread link")

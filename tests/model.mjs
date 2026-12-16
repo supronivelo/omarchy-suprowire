@@ -22,6 +22,7 @@ test("online includes verified, unverified and replies-only connections", () => 
   const blocked = {local:true, state:"online", route:"desktop_blocked"}
   assert.equal(model.status(blocked), "online")
   assert.equal(model.statusDetail(blocked), "desktop_blocked")
+  assert.equal(model.statusDetail({...blocked, activity:"idle"}), "")
   assert.match(read("AgentRow.qml"), /visible: item\.diagnostic === "desktop_blocked"/)
   assert.equal(model.statusDetail({local:false, state:"online"}), "")
   assert.equal(model.status({state:"replies_only"}), "online")
@@ -46,6 +47,66 @@ test("simplified labels retain diagnostic details and never echo untrusted state
   }
 })
 
+test("activity and reasons are separate from transport and readiness", () => {
+  const {activity, activityReason, status, statusDetail} = model
+  for (const [signal, reason] of [["working", ""], ["idle", ""], ["waiting", "input"],
+    ["waiting", "approval"], ["problem", "thread_unavailable"], ["problem", "model_error"],
+    ["problem", "host_unavailable"], ["unknown", "not_loaded"]]) {
+    const row = {local:true, state:"online", route:"queue_ready", activity:signal, activity_reason:reason}
+    assert.equal(activity(row), signal)
+    assert.equal(activityReason(row), reason)
+    assert.equal(status(row), "online")
+    assert.equal(statusDetail(row), ["thread_unavailable", "host_unavailable"].includes(reason) ? "" : "ready")
+    for (const lang of ["en", "cs"]) {
+      const labels = JSON.parse(read("i18n/" + lang + ".json"))
+      assert.ok(labels["activity." + signal])
+      if (reason) assert.ok(labels["reason." + reason])
+    }
+  }
+  for (const state of ["paused", "registered", "off", "offline", "connecting", "waiting", "missing_codex", "unknown"]) {
+    const row = {local:true, state, activity:"problem", activity_reason:"thread_unavailable"}
+    assert.equal(activity(row), "")
+    assert.equal(activityReason(row), "")
+    assert.equal(status(row), status({state}))
+  }
+})
+
+test("unknown activity never implies a free agent or a failed chat", () => {
+  const row = {local:true, state:"online", route:"desktop_blocked"}
+  for (const signal of [undefined, null, "unknown", "constructor", "<img src=x>", {}, ["idle"]]) {
+    const sample = {...row, activity:signal, activity_reason:"model_error"}
+    assert.equal(model.activity(sample), "unknown")
+    assert.equal(model.activityReason(sample), "")
+    assert.equal(model.statusDetail(sample), "desktop_blocked")
+  }
+  for (const [activity, activity_reason] of [["problem", "approval"], ["working", "model_error"],
+    ["waiting", "thread_unavailable"], ["idle", "input"], ["problem", "__proto__"], ["waiting", null]]) {
+    assert.equal(model.activityReason({...row, activity, activity_reason}), "")
+  }
+  assert.equal(model.activityReason({...row, activity:"unknown", activity_reason:"host_unavailable"}), "signal_unavailable")
+  for (const remote of [{team:true}, {remote:true}])
+    assert.equal(model.activity({...remote, state:"online"}), "unknown")
+})
+
+test("live reports follow a local pairing pin, without changing rows or preserving stale reasons", () => {
+  const row = Object.freeze({agent:"alice/shop/code", pin:"12345678", local:true, sender:true,
+    state:"online", activity:"problem", activity_reason:"model_error"})
+  const update = Object.freeze({[row.pin]:{activity:"working", state:"offline", sender:false, agent:"other/agent"}})
+  for (const reports of [null, undefined, {}, {other:update[row.pin]}, {[row.pin]:null}])
+    assert.equal(model.withActivity(row, reports), row)
+  for (const invalid of [{...row, local:false}, {...row, pin:""}, {...row, pin:"constructor"}])
+    assert.equal(model.withActivity(invalid, update), invalid)
+  const next = model.withActivity(row, update)
+  assert.equal(model.activity(next), "working")
+  assert.equal(next.activity_reason, undefined)
+  assert.equal(model.senderKey(next), model.senderKey(row))
+  assert.equal(model.status(next), "online")
+  assert.equal(model.activity(row), "problem")
+  const busy = model.withActivity(row, {[row.pin]:{activity:"waiting", activity_reason:"approval"}})
+  assert.equal(model.activityReason(busy), "approval")
+  assert.match(read("AgentRow.qml"), /Model\.withActivity\(entry\.row, app\.activityByPin, app\.remoteUntil, app\.activityClock\)/)
+})
+
 test("ordinary contacts cannot address themselves or cross namespaces", () => {
   const sender = "alice/shop/code"
   const review = "alice/shop/review"
@@ -64,6 +125,61 @@ const qa = local("alice/shop/qa")
 const peer = "bob/shop/api"
 const ref = row => model.senderKey(row)
 const addresses = rows => Array.from(rows.filter(r => r.agent), r => r.agent)
+
+test("shared activity decorates existing online contacts and never overrides a local pairing", () => {
+  const source = Object.freeze({...code, activity:"working"})
+  const mac = Object.freeze({agent:"alice/shop/mac", state:"online", local:false})
+  const lab = "alice/lab/code"
+  const absent = "unknown/shop/device"
+  const routes = {[ref(source)]:[mac.agent, peer]}
+  const presence = {[mac.agent]:"online", [peer]:"online", [lab]:"online", [absent]:"online"}
+  const remote = {[ref(source)]:[lab]}
+  const activities = {[source.agent]:"problem", [mac.agent]:"working", [peer]:"idle", [lab]:"waiting", [absent]:"idle"}
+  const book = model.readDirectory({ok:true, agents:[source, mac], routes, presence, remote, activities})
+  assert.equal(book.entries[source.agent].row, source)
+  assert.equal(model.activity(source), "working")
+  assert.equal(model.activity(book.entries[mac.agent].row), "working")
+  assert.equal(model.activity(book.entries[peer].row), "idle")
+  assert.equal(model.activity(book.entries[lab].row), "waiting")
+  assert.equal("activity_reason" in book.entries[lab].row, false)
+  assert.equal(book.entries[absent], undefined)
+  assert.equal(mac.activity, undefined)
+  assert.deepEqual([book.online, book.total, book.localOnline], [4, 4, 1])
+  const old = model.directory([source, mac], routes, presence, remote)
+  assert.deepEqual(Array.from(book.choices), Array.from(old.choices))
+  assert.equal(model.activity(old.entries[mac.agent].row), "unknown")
+})
+
+test("remote waiting is neutral and activity details stay local", () => {
+  const sample = {state:"online", activity:"waiting", activity_reason:"approval"}
+  const localKey = model.activityKey({...sample, local:true})
+  for (const flags of [{local:false}, {remote:true}, {team:true}]) {
+    const row = {...sample, ...flags}
+    const remoteKey = model.activityKey(row)
+    assert.equal(model.activityReason(row), "")
+    assert.equal(model.activityReason({...row, activity:"problem", activity_reason:"model_error"}), "")
+    for (const [lang, word] of [["en", "Waiting"], ["cs", "Čeká"]]) {
+      const labels = JSON.parse(read("i18n/" + lang + ".json"))
+      assert.equal(labels[remoteKey], word)
+      assert.notEqual(labels[remoteKey], labels[localKey])
+    }
+  }
+})
+
+test("missing, stale or invalid shared activity falls back to transport only", () => {
+  const lookup = (state, activities) => model.directory([code], {[ref(code)]:[peer]}, {[peer]:state},
+    undefined, activities).entries[peer].row
+  for (const state of ["offline", "unknown", undefined])
+    assert.equal(model.activity(lookup(state, {[peer]:"working"})), "")
+  for (const report of [null, {}, Object.create({[peer]:"idle"}), {[peer]:["problem"]},
+    {[peer]:"unknown"}, {[peer]:"constructor"}, {[peer]:{activity:"idle"}}])
+    assert.equal(model.activity(lookup("online", report)), "unknown")
+  const prior = Object.freeze({agent:peer, local:false, state:"online", activity:"problem", activity_reason:"model_error"})
+  const cleared = model.directory([prior]).entries[peer].row
+  assert.equal(model.activity(cleared), "unknown")
+  assert.equal(cleared.activity_reason, undefined)
+  assert.equal(prior.activity, "problem")
+})
 
 test("the panel and tooltip share the directory while the tooltip also counts this computer", () => {
   const contacts = ["alice/shop/mac", "alice/shop/home", "alice/shop/test", "alice/shop/build"]
@@ -392,7 +508,7 @@ test("untrusted text is plain and never enters a shared tooltip", () => {
   assert.equal(model.clean("<img src=x>\u202e"), "img src=x")
   assert.match(read("Plain.qml"), /textFormat: Text.PlainText/)
   assert.match(read("Composer.qml"), /textFormat: TextEdit.PlainText/)
-  for (const file of ["AgentRow.qml","Attention.qml","BarWidget.qml","Composer.qml","Directory.qml","Pairing.qml"])
+  for (const file of ["ActivityBadge.qml","AgentRow.qml","Attention.qml","BarWidget.qml","Composer.qml","Directory.qml","Pairing.qml"])
     for (const line of read(file).split("\n").filter(l => l.includes("tooltipText:")))
       assert.doesNotMatch(line,/\.agent|\.project|\.question|\.message|\.recipient|\.lastTarget|\.sender\b/)
 })
@@ -413,4 +529,17 @@ test("a refusal while the panel is closed keeps its localized reason", () => {
   for (const code of ["uncertain", "failed", "timeout", "<img>", "saved", null])
     assert.equal(model.failedReceipt(code), "uncertain")
   assert.match(read("BarWidget.qml"), /root\.receipt = Model\.failedReceipt\(data\.error\)/)
+})
+
+test("remote activity expires while the directory remains open, even on a manual refresh schedule", () => {
+  const row = { agent: "bob/shop/api", team: true, state:"online", activity:"working" }
+  const until = model.deadlines({ [row.agent]: 3000, invalid: 50, "bob/shop/qa": 46000 }, 1000)
+  assert.deepEqual(Object.keys(until), [row.agent])
+  assert.equal(model.withActivity(row, {}, until, 3999).activity, "working")
+  for (const now of [4000, 90000, -50000]) {
+    const result = model.withActivity(row, {}, until, now)
+    assert.equal(result.activity, "unknown")
+    assert.equal(result.state, "online")
+  }
+  assert.equal(model.withActivity(row, {}, {}, 2000).activity, "unknown")
 })

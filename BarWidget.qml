@@ -30,6 +30,57 @@ Ui.BarWidget {
   property string sender: ""
   property string recipient: ""
   property var book: Model.directory([])
+  property var activityByPin: ({})
+  property var remoteUntil: ({})
+  property double activityClock: 0
+  property int activitySession: 0
+  readonly property bool observing: opened && overview && !locked
+
+  onObservingChanged: {
+    activitySession++
+    activityClock = Date.now()
+    activityByPin = ({})
+    if (observing) Qt.callLater(refreshActivity)
+  }
+
+  function refreshActivity() {
+    if (!observing || activityJob.running) return
+    activityJob.session = activitySession
+    activityJob.start(["activity"])
+  }
+
+  // Local reads use one daemon connection for all chats. They never fetch
+  // contacts or change the list model, selection, sender pin or scroll offset.
+  Timer {
+    running: root.observing && root.period > 0
+    interval: 5000
+    repeat: true
+    onTriggered: root.refreshActivity()
+  }
+  Timer {
+    id: forgetLocal
+    interval: 10000
+    onTriggered: root.activityByPin = ({})
+  }
+  Timer {
+    running: root.observing && Object.keys(root.remoteUntil).length > 0
+    interval: 1000
+    repeat: true
+    onTriggered: root.activityClock = Date.now()
+  }
+  Request {
+    id: activityJob
+    property int session
+    onResult: function(data) {
+      if (!root.observing) return
+      if (session !== root.activitySession) {
+        Qt.callLater(root.refreshActivity)
+        return
+      }
+      root.activityByPin = data.ok && data.activity ? data.activity : ({})
+      forgetLocal.restart()
+    }
+  }
   property var remembered: ({})
   property string receipt: ""
   readonly property bool receiptError: receipt.startsWith("error.")
@@ -182,6 +233,7 @@ Ui.BarWidget {
       close()
       attention.lock()
       book = Model.directory([])
+      remoteUntil = ({})
       remembered = ({})
       loaded = false
       problem = ""
@@ -192,7 +244,7 @@ Ui.BarWidget {
   Timer {
     running: root.period > 0 && !root.locked && root.overview
     repeat: true
-    interval: Math.max(15, root.period) * 1000
+    interval: (root.observing && Object.keys(root.remoteUntil).length ? 15 : Math.max(15, root.period)) * 1000
     onTriggered: root.refreshDirectory()
   }
   Timer {
@@ -226,6 +278,8 @@ Ui.BarWidget {
       root.unavailable = data.unavailable > 0 || !!data.partial
       root.hiddenNamespaces = Model.hiddenNames(data.ambiguous)
       if (data.ok && data.folded) directory.restoreFolds(data.folded)
+      root.activityClock = Date.now()
+      root.remoteUntil = Model.deadlines(data.validForMs, root.activityClock)
       root.book = Model.readDirectory(data)
       root.remembered = data.ok && data.remembered ? data.remembered : ({})
       root.loaded = true

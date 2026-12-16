@@ -40,11 +40,63 @@ function status(row) {
   return "unknown"
 }
 
+function deadlines(durations, now) {
+  const expiry = Object.create(null)
+  for (const agent of Object.keys(durations || {})) {
+    const ms = durations[agent]
+    if (address(agent) && Number.isInteger(ms) && ms > 0 && ms <= 45000)
+      expiry[agent] = now + ms
+  }
+  return expiry
+}
+
+// An old pin cannot update a replacement chat with the same address.
+function withActivity(row, byPin, until, now) {
+  if (!row.local && row.activity && until && !(until[row.agent] > now && until[row.agent] <= now + 45000))
+    return Object.assign({}, row, { activity: "unknown" })
+  if (!row.local || !row.pin || !byPin || !Object.prototype.hasOwnProperty.call(byPin, row.pin)) return row
+  const report = byPin[row.pin]
+  if (!report || typeof report !== "object") return row
+  return Object.assign({}, row, { activity: report.activity, activity_reason: report.activity_reason })
+}
+
+function knownActivity(value) {
+  return ["working", "idle", "waiting", "problem"].includes(value)
+}
+
+// A receiver connection and a running model are independent signals. A missing
+// activity report says nothing about whether the agent can take more work.
+function activity(row) {
+  if (!connected(row)) return ""
+  return knownActivity(row.activity) ? row.activity : "unknown"
+}
+
+function activityKey(row) {
+  const signal = activity(row)
+  if (!row.local && signal === "waiting") return "activity.waitingRemote"
+  return signal ? "activity." + signal : ""
+}
+
+function activityReason(row) {
+  if (!row.local) return ""
+  const reason = row.activity_reason
+  switch (activity(row)) {
+    case "problem": return ["model_error", "thread_unavailable", "host_unavailable"].includes(reason) ? reason : ""
+    case "waiting": return ["input", "approval"].includes(reason) ? reason : ""
+    case "unknown": return reason === "not_loaded" ? reason : reason === "host_unavailable" ? "signal_unavailable" : ""
+    default: return ""
+  }
+}
+
 // Keep the receiver's diagnostic state separate from the connection label.
 function statusDetail(row) {
   if (row.team || row.remote) return row.state === "unknown" ? "unavailable" : ""
   if (row.local && row.state === "online") {
-    if (row.route === "desktop_blocked") return "desktop_blocked"
+    // A cached route check can predate the latest host observation.
+    if (row.route === "desktop_blocked")
+      return ["working", "waiting", "idle"].includes(activity(row)) ? "" : "desktop_blocked"
+    if (activity(row) === "problem" && ["thread_unavailable", "host_unavailable"].includes(activityReason(row)))
+      return ""
     return ready(row) ? "ready" : "unverified"
   }
   const details = ["replies_only", "off", "disabled", "registered", "reconnecting", "waiting",
@@ -89,7 +141,7 @@ function failedReceipt(error) {
 function readDirectory(data) {
   if (!data.ok || !Array.isArray(data.agents)) return directory([])
   const agents = data.agents.filter(function(row) { return row && address(row.agent) })
-  return directory(agents, data.routes, data.presence, data.remote)
+  return directory(agents, data.routes, data.presence, data.remote, data.activities)
 }
 
 // A direct contact can be another address of the same owner. Only compare
@@ -102,13 +154,26 @@ function agentKind(entry) {
 }
 
 // Presence describes an existing contact. It can never create a route.
-function directory(agents, routes, presence, remote) {
+function directory(agents, routes, presence, remote, activities) {
   const groups = []
   const byNamespace = Object.create(null)
   const entries = Object.create(null)
   const choices = []
   let localOnline = 0, localTotal = 0
   function add(row) {
+    // Shared activity is optional and can only decorate an existing online
+    // address. Rebuilding without a current report clears any previous signal.
+    if (!row.local) {
+      const signal = row.state === "online" && activities && Object.prototype.hasOwnProperty.call(activities, row.agent)
+        ? activities[row.agent] : undefined
+      const shared = knownActivity(signal)
+      if (shared || row.activity !== undefined || row.activity_reason !== undefined) {
+        row = Object.assign({}, row)
+        delete row.activity_reason
+        if (shared) row.activity = signal
+        else delete row.activity
+      }
+    }
     const ns = namespaceOf(row.agent)
     let group = byNamespace[ns]
     if (!group) {

@@ -265,7 +265,48 @@ def binding(row):
     return dict(row, pin=pin)
 
 
-def snapshot(origins=None):
+ACTIVITY = ("working", "idle", "waiting", "problem")
+REASONS = ("thread_unavailable", "model_error", "host_unavailable", "approval", "input", "not_loaded")
+
+
+def activity():
+    """Join local observations to the exact pairing, never just a display name."""
+    if not database().exists():
+        return dict(activity={})
+    rows = client("activity", timeout=3).get("bindings")
+    require(isinstance(rows, list) and len(rows) <= MAX_ROWS)
+    mains, ambiguous = bindings()
+    reports = {}
+    for row in rows:
+        require(isinstance(row, dict) and address(row.get("agent")))
+        agent = row["agent"]
+        main = mains.get(agent)
+        if (not main or namespace(agent) in ambiguous or main["generation"] != row.get("generation")
+                or main["host"] != row.get("client")):
+            continue
+        pin = main["pin"]
+        require(pin not in reports)
+        state, reason = row.get("activity"), row.get("activity_reason")
+        reports[pin] = dict(activity=state if state in ACTIVITY else "unknown",
+                            activity_reason=reason if reason in REASONS else "unknown")
+    return dict(activity=reports)
+
+
+def shared(row):
+    state, ttl = row.get("activity"), row.get("activity_ttl")
+    if row.get("state") == "online" and state in ACTIVITY and type(ttl) is int and 1 <= ttl <= 45:
+        return state, ttl
+    return None
+
+
+class Contacts(dict):
+    """Optional reports are not part of the routing or presence maps."""
+    def __init__(self):
+        super().__init__()
+        self.reports = {}
+
+
+def snapshot(origins=None, reports=None):
     binary()
     if not database().exists():
         return dict(agents=[], unavailable=0, ambiguous=[]), {}
@@ -306,6 +347,8 @@ def snapshot(origins=None):
         origin = row.get("creation_type")
         if origin in ("manual", "generated", "automatic"):
             item["creation_type"] = origin
+        if not local and reports is not None and (report := shared(row)):
+            reports[agent] = report
         agents.append(item)
     hidden = sorted(ns for ns in ambiguous if isinstance(ns, str) and re.fullmatch(NAME, ns))
     return dict(agents=agents, unavailable=unavailable, ambiguous=hidden), mains
@@ -350,7 +393,7 @@ def checked_contacts(main, identity, *, remote=False):
         require(type(identity.get(field)) is type(main[field]) and identity[field] == main[field], "sender")
     rows = identity.get("contacts")
     require(isinstance(rows, list) and len(rows) <= MAX_ROWS)
-    result = {}
+    result = Contacts()
     for row in rows:
         require(isinstance(row, dict))
         target = row.get("agent")
@@ -359,6 +402,9 @@ def checked_contacts(main, identity, *, remote=False):
             require(own_remote(main, target))
         else:
             require(address(target) and namespace(target) == main["namespace"] and target != main["agent"])
+        require(target not in result)
+        if report := shared(row):
+            result.reports[target] = report
         # Older servers return only the address. Missing presence never blocks a send.
         result[target] = state if state in ("online", "offline") else None
     return result
@@ -367,7 +413,9 @@ def checked_contacts(main, identity, *, remote=False):
 def directory():
     """Fetch one verified directory for both the tooltip and the panel."""
     origins = {}
-    summary, mains = snapshot(origins)
+    started = time.monotonic()
+    reports = {}
+    summary, mains = snapshot(origins, reports)
     senders = [mains[row["agent"]] for row in summary["agents"] if row["sender"]]
     routes, remote, presence, remembered = {}, {}, {}, {}
     partial = bool(summary["unavailable"] or None in mains.values()
@@ -385,7 +433,7 @@ def directory():
         except (WireError, OSError, ValueError, TypeError, RecursionError):
             return None
 
-    def record(table, ref, found):
+    def record(table, ref, found, original=None):
         nonlocal partial, remaining
         # Charge for whole routes and only for newly reported statuses and preferences.
         targets = list(found)
@@ -401,6 +449,10 @@ def directory():
             return
         remaining -= size
         table[ref] = targets
+        details = getattr(found if original is None else original, "reports", {})
+        for target in added:
+            if target in details:
+                reports.setdefault(target, details[target])
         presence.update(added)
         remembered.update(saved)
 
@@ -473,7 +525,7 @@ def directory():
                          if a not in native and namespace(a) not in hidden
                          and (not other_unknown or namespace(a) in local)}
                 if extra:
-                    record(remote, ref, extra)
+                    record(remote, ref, extra, found)
     result["partial"] = partial
     if remote:
         result["remote"] = remote
@@ -483,6 +535,19 @@ def directory():
     folded = preferences.load_folds(spaces)
     if len(json.dumps(folded, separators=(",", ":"))) <= remaining:
         result["folded"] = folded
+        remaining -= len(json.dumps(folded, separators=(",", ":")))
+    # Discount the entire lookup duration. Activity is disposable and must
+    # never take space away from valid recipients, preferences or routes.
+    elapsed = time.monotonic() - started
+    signals, deadlines = {}, {}
+    for target, (state, ttl) in reports.items():
+        left = int((ttl - elapsed) * 1000)
+        if left > 0:
+            signals[target] = state
+            deadlines[target] = left
+    extra = dict(activities=signals, validForMs=deadlines)
+    if signals and len(json.dumps(extra, separators=(",", ":"))) <= remaining:
+        result.update(extra)
     return result
 
 
@@ -561,6 +626,8 @@ def run(args):
             return attention(mode == "list")
         case ["attention", "open", qid]:
             return open_question(qid)
+        case ["activity"]:
+            return activity()
         case ["status"]:
             return status()
         case ["directory"]:

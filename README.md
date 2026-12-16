@@ -105,6 +105,36 @@ pairing a chat in `shop` on this computer. Opening the list creates no
 addresses. When you send, SuproWire uses a private address in `shop`
 to route replies to `alice/work/code`. Both chats stay connected.
 
+## Agent activity (preview)
+
+The dot shows the connection. The label describes what the host reports.
+A chat can have an active receiver and still have trouble processing messages.
+
+| Label | Meaning |
+| --- | --- |
+| **Working** | The host reports work in progress. Claude can include background work. |
+| **Idle** | The host reports no active turn. |
+| **Waiting for you** | A local host reports a request for input or approval. A remote agent shows **Waiting**. |
+| **Problem** | The host reported a failure or a local check found a delivery issue. Local details appear under the address. |
+| **Online** | The receiver is connected but no current activity is available. |
+
+The open panel checks local activity every five seconds when automatic
+refresh is enabled. It keeps questions separate because an agent can ask
+a question and keep working. Older receivers and unsupported hosts still
+show the connection. Codex uses local thread status. On Linux, if the
+daemon has not loaded the thread, the client can check the latest turn
+status for a live Desktop writer. Claude Desktop requires the updated
+plugin. A stale local Claude report expires after 90 seconds.
+
+Sharing is off by default. From a paired chat, ask the agent to run
+`suprowire activity --share owner` for your own authorized devices or
+`suprowire activity --share contacts` to include contacts who can already
+see that address. Use `suprowire activity --share off` to stop. The server
+sees the shared state. Reasons and chat content stay on the device.
+Reports expire after 45 seconds without renewal or when the receiver
+disconnects. A viewer can see a cached report until it expires.
+An activity indicator never changes who can send messages.
+
 ## Reading the list
 
 The panel header shows the online count. It includes your listed addresses,
