@@ -193,8 +193,13 @@ chat and AI model can read the message. Check the preview for secrets.
 omarchy plugin update supronivelo.suprowire
 ```
 
-If the bar still shows the old count after updating, run
-`omarchy-shell shell reloadPlugins` to reload the widget.
+If the bar or panel still shows the old version after an update, Quickshell
+may still be using the previous widget code. Restart the Omarchy shell to
+load the updated plugin.
+
+```sh
+omarchy restart shell
+```
 
 To uninstall, remove any shortcut you added, then run
 
