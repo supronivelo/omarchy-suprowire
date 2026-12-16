@@ -163,9 +163,14 @@ def display_text(text):
 
 def attention(details):
     """The CLI owns the durable queue. Never consult a server or a pairing profile."""
-    if client_supports((2, 1, 0)) is False:
-        return dict(count=0, questions=[])
-    rows = client("attention", "list", timeout=3).get("questions")
+    try:
+        rows = client("attention", "list", timeout=3).get("questions")
+    except WireError as exc:
+        # Probe only after a rejection. A successful poll needs one CLI process,
+        # and an older client can start returning questions on its very next poll.
+        if str(exc) == "failed" and client_supports((2, 1, 0)) is False:
+            return dict(count=0, questions=[])
+        raise
     require(isinstance(rows, list) and len(rows) <= MAX_ROWS)
     questions, seen = [], set()
     for row in rows:

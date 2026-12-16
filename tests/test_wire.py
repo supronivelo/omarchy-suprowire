@@ -86,6 +86,24 @@ else:
             self.fake(f'assert sys.argv[1:] == ["--version"]; print("suprowire {version}")')
             self.assertEqual(self.invoke("attention", "count"), dict(ok=False, error="failed"))
 
+    def test_attention_detects_upgrade_and_uses_one_process_per_successful_poll(self):
+        question = dict(id=str(uuid4()), agent=ME, client="codex", project="demo",
+                        question="Continue?", created_at=1797429470000)
+        active = json.dumps(dict(questions=[question])).encode()
+        results = [wire.WireError("failed"), b"suprowire 2.0.1", active, active]
+        with patch.object(wire, "output", side_effect=results) as run:
+            self.assertEqual(wire.attention(False), dict(count=0, questions=[]))
+            self.assertEqual(wire.attention(False), dict(count=1, questions=[]))
+            self.assertEqual(wire.attention(True), dict(count=1, questions=[question]))
+        listing = ("attention", "list")
+        self.assertEqual([call.args for call in run.call_args_list], [listing, ("--version",), listing, listing])
+
+    def test_attention_timeout_does_not_trigger_a_version_check(self):
+        with patch.object(wire, "output", side_effect=wire.WireError("timeout")) as run:
+            with self.assertRaisesRegex(wire.WireError, "timeout"):
+                wire.attention(False)
+            run.assert_called_once_with("attention", "list", timeout=3, body=b"")
+
     def test_attention_rejects_malformed_or_ambiguous_queue(self):
         row = dict(id=str(uuid4()), agent=ME, client="codex", project="demo",
                    question="Continue?", created_at=1797429470000)
