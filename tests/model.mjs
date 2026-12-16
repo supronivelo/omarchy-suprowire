@@ -531,6 +531,13 @@ test("a refusal while the panel is closed keeps its localized reason", () => {
   assert.match(read("BarWidget.qml"), /root\.receipt = Model\.failedReceipt\(data\.error\)/)
 })
 
+test("unsupported activity stops the five-second timer until the next panel session", () => {
+  const widget = read("BarWidget.qml")
+  assert.match(widget, /onObservingChanged: \{[^}]*activityUnsupported = false/)
+  assert.match(widget, /running: root\.observing && root\.period > 0 && !root\.activityUnsupported\s+interval: 5000/)
+  assert.match(widget, /root\.activityUnsupported = data\.error === "activity_unsupported"/)
+})
+
 test("remote activity expires while the directory remains open, even on a manual refresh schedule", () => {
   const row = { agent: "bob/shop/api", team: true, state:"online", activity:"working" }
   const until = model.deadlines({ [row.agent]: 3000, invalid: 50, "bob/shop/qa": 46000 }, 1000)

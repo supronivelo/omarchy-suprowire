@@ -124,7 +124,10 @@ a question and keep working. Older receivers and unsupported hosts still
 show the connection. Codex uses local thread status. On Linux, if the
 daemon has not loaded the thread, the client can check the latest turn
 status for a live Desktop writer. Claude Desktop requires the updated
-plugin. A stale local Claude report expires after 90 seconds.
+plugin. A stale local Claude report expires after 90 seconds. With
+SuproWire 2.2.0 or later, the background daemon can keep a Claude Code
+terminal address **Online** while the session is closed. Without a
+current report, the panel shows only the connection.
 
 Sharing is off by default. From a paired chat, ask the agent to run
 `suprowire activity --share owner` for your own authorized devices or

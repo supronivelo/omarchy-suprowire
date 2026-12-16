@@ -34,10 +34,12 @@ Ui.BarWidget {
   property var remoteUntil: ({})
   property double activityClock: 0
   property int activitySession: 0
+  property bool activityUnsupported: false
   readonly property bool observing: opened && overview && !locked
 
   onObservingChanged: {
     activitySession++
+    activityUnsupported = false
     activityClock = Date.now()
     activityByPin = ({})
     if (observing) Qt.callLater(refreshActivity)
@@ -52,7 +54,7 @@ Ui.BarWidget {
   // Local reads use one daemon connection for all chats. They never fetch
   // contacts or change the list model, selection, sender pin or scroll offset.
   Timer {
-    running: root.observing && root.period > 0
+    running: root.observing && root.period > 0 && !root.activityUnsupported
     interval: 5000
     repeat: true
     onTriggered: root.refreshActivity()
@@ -77,6 +79,8 @@ Ui.BarWidget {
         Qt.callLater(root.refreshActivity)
         return
       }
+      // Recheck on the next open so an upgraded CLI needs no shell restart.
+      root.activityUnsupported = data.error === "activity_unsupported"
       root.activityByPin = data.ok && data.activity ? data.activity : ({})
       forgetLocal.restart()
     }

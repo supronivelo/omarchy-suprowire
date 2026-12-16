@@ -101,6 +101,10 @@ def output(*args, body=b"", timeout=12):
                     data.extend(chunk)
                     require(len(data) <= MAX_JSON)
             code = proc.wait(timeout=max(0, deadline - time.monotonic()))
+            # Clap rejects this fixed, argument-free subcommand with exit 2
+            # on older clients. Runtime failures must keep polling.
+            if code == 2 and args == ("activity",):
+                raise WireError("activity_unsupported")
             if (code in DESKTOP_REJECTIONS and len(args) >= 3
                     and args[0] == "desktop" and args[2] == "send"):
                 raise SendRejected(DESKTOP_REJECTIONS[code])
@@ -402,11 +406,20 @@ def checked_contacts(main, identity, *, remote=False):
             require(own_remote(main, target))
         else:
             require(address(target) and namespace(target) == main["namespace"] and target != main["agent"])
-        require(target not in result)
-        if report := shared(row):
-            result.reports[target] = report
         # Older servers return only the address. Missing presence never blocks a send.
-        result[target] = state if state in ("online", "offline") else None
+        presence = state if state in ("online", "offline") else None
+        report = shared(row)
+        if target in result:
+            # Keep one verified route. Conflicting observations are unknown,
+            # even if a third copy repeats the original state.
+            if result[target] != presence:
+                result[target] = None
+            if result.reports.get(target) != report:
+                result.reports.pop(target, None)
+            continue
+        result[target] = presence
+        if report:
+            result.reports[target] = report
     return result
 
 

@@ -163,6 +163,35 @@ else:
         self.assertEqual(self.invoke("activity")["ok"], False)
         self.assertEqual(self.invoke("directory")["ok"], True)
 
+    def test_only_a_rejected_activity_subcommand_disables_local_polling(self):
+        self.fake('assert sys.argv[1:] == ["activity"]; sys.exit(2)')
+        self.assertEqual(self.invoke("activity"), dict(ok=False, error="activity_unsupported"))
+        self.fake('sys.exit(1)')
+        self.assertEqual(self.invoke("activity"), dict(ok=False, error="failed"))
+        self.fake('sys.exit(2)')
+        self.assertEqual(self.invoke("status"), dict(ok=False, error="failed"))
+        self.fake('assert sys.argv[1:] == ["activity"]; print(\'{"bindings":[]}\')')
+        self.assertEqual(self.invoke("activity"), dict(ok=True, activity={}))
+
+    def test_duplicate_contacts_preserve_routes_and_omit_conflicting_observations(self):
+        local = dict(agent=ME, client="codex", project="demo", current=False, state="online")
+        peer = dict(agent=PEER, state="online", activity="working", activity_ttl=30)
+        remote = dict(peer, agent=TARGET)
+        other = dict(peer, agent="bob/shop/qa")
+        with (patch.object(wire, "client", side_effect=[
+                dict(bindings=[local]),
+                dict(IDENTITY, contacts=[peer, dict(peer, activity="idle"), peer, other, other]),
+                dict(REMOTE, contacts=[remote, dict(remote, state="offline"), remote])]),
+              patch.object(wire, "desktop_supported", return_value=True),
+              patch.object(wire, "binary")):
+            data = wire.directory()
+        self.assertFalse(data["partial"])
+        self.assertEqual(data["routes"], {self.ref: [PEER, other["agent"]]})
+        self.assertEqual(data["remote"], {self.ref: [TARGET]})
+        self.assertEqual(data["presence"], {PEER: "online", other["agent"]: "online"})
+        self.assertEqual(data["activities"], {other["agent"]: "working"})
+        self.assertEqual(set(data["validForMs"]), {other["agent"]})
+
     def test_directory_checks_presence_scope_lifetime_and_excludes_private_details(self):
         remote = dict(agent="alice/shop/mac", state="online", client="codex",
                       activity="working", activity_ttl=33, activity_reason="private")
