@@ -1,5 +1,10 @@
 {
   "tooltip": "SuproWire · %1 online\nNa tomto počítači %2\nPravým tlačítkem hledat",
+  "pending": "Čeká na tvou odpověď · %1",
+  "openChat": "Otevřít chat",
+  "manualChat": "Odpověz v původním chatu v %1.",
+  "error.questions": "Otázky se nepodařilo načíst. Zkontroluj klienta SuproWire.",
+  "error.openChat": "Chat se nepodařilo otevřít. Otázka už může být vyřešená.",
   "from": "Odesílatel",
   "to": "Komu",
   "agent.local": "Na tomto počítači",

@@ -130,6 +130,11 @@ Ui.BarWidget {
   }
 
   function refresh() {
+    attention.refresh()
+    refreshDirectory()
+  }
+
+  function refreshDirectory() {
     if (locked || !overview || statusJob.running) return
     statusJob.session = session
     statusJob.start(["directory"])
@@ -169,25 +174,26 @@ Ui.BarWidget {
     delivery.start(Model.deliveryArgs(lastFrom, lastId, lastTarget))
   }
 
-  Component.onCompleted: Qt.callLater(function(){ if (root.period > 0) root.refresh() })
+  Component.onCompleted: Qt.callLater(function(){ if (root.period > 0) root.refreshDirectory() })
   onLockedChanged: {
     if (locked) {
       session++
       button.hideOwnTooltip()
       close()
+      attention.lock()
       book = Model.directory([])
       remembered = ({})
       loaded = false
       problem = ""
       unavailable = false
       hiddenNamespaces = ""
-    } else if (period > 0) Qt.callLater(root.refresh)
+    } else if (period > 0) Qt.callLater(root.refreshDirectory)
   }
   Timer {
     running: root.period > 0 && !root.locked && root.overview
     repeat: true
     interval: Math.max(15, root.period) * 1000
-    onTriggered: root.refresh()
+    onTriggered: root.refreshDirectory()
   }
   Timer {
     id: settle
@@ -213,7 +219,7 @@ Ui.BarWidget {
       // Share a lookup across open/close, but never across a lock or a successful send.
       if (!root.overview || root.locked) return
       if (session !== root.session) {
-        if (root.opened || root.period > 0) Qt.callLater(root.refresh)
+        if (root.opened || root.period > 0) Qt.callLater(root.refreshDirectory)
         return
       }
       root.problem = data.ok ? "" : (data.error || "failed")
@@ -299,27 +305,31 @@ Ui.BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    active: !!root.problem || root.unavailable || root.receiptWarning
+    active: !root.locked && (!!root.problem || root.unavailable || root.receiptWarning || attention.unavailable)
     labelVisible: false
     hasVisualContent: true
     fixedWidth: root.vertical ? -1 : Math.max(Style.bar.iconSlot, markRow.implicitWidth + Style.space(10))
-    fixedHeight: root.vertical ? Style.bar.iconSlot : -1
+    fixedHeight: root.vertical ? Math.max(Style.bar.iconSlot, markRow.implicitHeight + Style.space(10)) : -1
     tooltipText: strings.t("tooltip").arg(root.loaded && !root.problem ? root.ratio : "—")
       .arg(root.loaded && !root.problem ? root.localRatio : "—")
+      + (attention.count ? "\n" + attention.title : "")
+      + (attention.unavailable ? "\n" + strings.t("error.questions") : "")
     onTooltipTextChanged: {
       if (tooltipHovered && bar && !root.opened && !root.locked) bar.showTooltip(button, tooltipText)
     }
 
-    Row {
+    Grid {
       id: markRow
       anchors.centerIn: parent
-      spacing: Style.space(5)
+      columns: root.vertical ? 1 : 2
+      horizontalItemAlignment: Grid.AlignHCenter
+      verticalItemAlignment: Grid.AlignVCenter
+      spacing: Style.space(4)
       scale: button.pressScale
       WireMark {
         size: Math.max(1, Math.min(root.barSize - Style.space(4), Style.space(22)))
-        anchors.verticalCenter: parent.verticalCenter
         Rectangle {
-          visible: button.active && !countLabel.visible
+          visible: button.active
           anchors.right: parent.right
           anchors.bottom: parent.bottom
           width: Style.space(7)
@@ -328,15 +338,26 @@ Ui.BarWidget {
           color: button.activeColor
         }
       }
-      Plain {
-        id: countLabel
-        visible: !root.vertical && root.setting("showCount", true)
-        anchors.verticalCenter: parent.verticalCenter
-        text: root.problem ? "!" : root.loaded ? root.ratio : "…"
-        color: button.active ? button.activeColor : button.foreground
-        font.family: button.fontFamily
-        font.pixelSize: button.fontSize
-        renderType: Text.NativeRendering
+      Rectangle {
+        visible: !root.locked && attention.count > 0
+        height: Math.min(root.barSize, Style.space(18))
+        width: Math.min(root.vertical ? root.barSize : Infinity,
+          Math.max(height, countLabel.implicitWidth + Style.space(8)))
+        radius: height / 2
+        color: root.wireMint
+        Plain {
+          id: countLabel
+          anchors.fill: parent
+          text: I18n.formatNumber(attention.count)
+          horizontalAlignment: Text.AlignHCenter
+          color: root.lightPanel ? "#ffffff" : "#10233a"
+          font.family: button.fontFamily
+          font.pixelSize: Style.font.bodySmall
+          font.bold: true
+          fontSizeMode: Text.Fit
+          minimumPixelSize: Style.space(8)
+          renderType: Text.NativeRendering
+        }
       }
     }
     onPressed: function(b) {
@@ -424,6 +445,14 @@ Ui.BarWidget {
             Action { text: "×"; tooltipText: strings.t("close"); onClicked: root.close() }
           }
 
+          Attention {
+            id: attention
+            width: parent.width
+            app: root
+            strings: stringsRef
+            visible: showing && !directory.query && hasContent
+          }
+
           Plain {
             id: notice
             width: parent.width
@@ -467,6 +496,7 @@ Ui.BarWidget {
             app: root
             strings: stringsRef
             availableHeight: panel.availableCardHeight - panel.verticalContentInset - banner.height - stack.spacing
+              - (attention.visible ? attention.height + stack.spacing : 0)
               - (notice.visible ? notice.height + stack.spacing : 0)
               - (receiptRow.visible ? receiptRow.height + stack.spacing : 0)
           }

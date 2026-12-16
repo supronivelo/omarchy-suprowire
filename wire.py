@@ -119,7 +119,7 @@ def client(*args, body=b"", timeout=12):
     return result
 
 
-def desktop_supported(timeout=1):
+def client_supports(minimum, timeout=1):
     """False for a known older client, None if the probe failed."""
     try:
         version = output("--version", timeout=timeout).strip()
@@ -128,7 +128,11 @@ def desktop_supported(timeout=1):
     match = re.fullmatch(rb"suprowire (\d{1,5})\.(\d{1,5})\.(\d{1,5})(-[A-Za-z0-9.-]{1,64})?", version)
     if not match:
         return None
-    return not match[4] and tuple(map(int, match.groups()[:3])) >= (1, 7, 0)
+    return not match[4] and tuple(map(int, match.groups()[:3])) >= minimum
+
+
+def desktop_supported(timeout=1):
+    return client_supports((1, 7, 0), timeout)
 
 
 def address(value):
@@ -149,6 +153,44 @@ def uuid(value):
         return isinstance(value, str) and str(UUID(value)) == value
     except ValueError:
         return False
+
+
+def display_text(text):
+    require(isinstance(text, str))
+    # Keep comparisons like "< 5" intact. QML only renders these strings as plain text.
+    return "".join(c for c in " ".join(text.split()) if c.isprintable()).strip()
+
+
+def attention(details):
+    """The CLI owns the durable queue. Never consult a server or a pairing profile."""
+    if client_supports((2, 1, 0)) is False:
+        return dict(count=0, questions=[])
+    rows = client("attention", "list", timeout=3).get("questions")
+    require(isinstance(rows, list) and len(rows) <= MAX_ROWS)
+    questions, seen = [], set()
+    for row in rows:
+        require(isinstance(row, dict) and uuid(row.get("id")) and row["id"] not in seen)
+        seen.add(row["id"])
+        require(address(row.get("agent")) and row.get("client") in ("codex", "claude"))
+        created = row.get("created_at")
+        require(type(created) is int and 0 < created <= 253402300799999)
+        project = Path(display_text(row.get("project"))).name
+        question = display_text(row.get("question"))
+        require(question)
+        # A closed panel only needs the count. Keep paths, links and session IDs out of QML.
+        if details:
+            questions.append(dict(id=row["id"], agent=row["agent"], client=row["client"],
+                                  project=project[:80], question=question[:1024], created_at=created))
+    questions.sort(key=lambda question: question["created_at"])
+    return dict(count=len(rows), questions=questions)
+
+
+def open_question(qid):
+    require(uuid(qid), "invalid")
+    # The CLI resolves the local destination. Never accept a command, URL or path here.
+    opened = client("attention", "open", qid, timeout=5).get("opened")
+    require(type(opened) is bool)
+    return dict(opened=opened)
 
 
 def database():
@@ -318,7 +360,7 @@ def checked_contacts(main, identity, *, remote=False):
 
 
 def directory():
-    """Fetch one verified directory for both the bar count and the panel."""
+    """Fetch one verified directory for both the tooltip and the panel."""
     origins = {}
     summary, mains = snapshot(origins)
     senders = [mains[row["agent"]] for row in summary["agents"] if row["sender"]]
@@ -510,6 +552,10 @@ def delivery(reference, mid, remote=None):
 
 def run(args):
     match args:
+        case ["attention", mode] if mode in ("list", "count"):
+            return attention(mode == "list")
+        case ["attention", "open", qid]:
+            return open_question(qid)
         case ["status"]:
             return status()
         case ["directory"]:

@@ -59,6 +59,59 @@ class WireTest(unittest.TestCase):
         self.assertEqual(proc.stderr, b"")
         return json.loads(proc.stdout)
 
+    def test_attention_only_reads_local_questions_and_closes_to_a_count(self):
+        first = dict(id=str(uuid4()), agent=ME, client="codex", project="demo",
+                     question="Can we ship if latency < 5 ms?", created_at=1797429470000)
+        second = dict(id=str(uuid4()), agent="alice/review", client="claude", project="docs",
+                      question="Show <b>literal</b>?", created_at=first["created_at"] + 1)
+        rows = [dict(second, project="/private/repos/docs", question=" Show \n<b>literal</b>?\u202e",
+                     link="https://private.test", session="private-id", command="sh"), first]
+        self.fake(f"""
+if sys.argv[1:] == ["--version"]:
+    print("suprowire 2.1.0")
+else:
+    assert sys.argv[1:] == ["attention", "list"]
+    print({json.dumps(dict(questions=rows))!r})
+""")
+        # A local read works even if the directory database is absent or unreadable.
+        self.connection.execute("PRAGMA user_version=9")
+        self.assertEqual(self.invoke("attention", "count"), dict(ok=True, count=2, questions=[]))
+        self.assertEqual(self.invoke("attention", "list"), dict(ok=True, count=2, questions=[first, second]))
+
+    def test_attention_without_supported_cli_is_quiet_only_on_known_older_versions(self):
+        for version in ("1.7.0", "2.0.1"):
+            self.fake(f'assert sys.argv[1:] == ["--version"]; print("suprowire {version}")')
+            self.assertEqual(self.invoke("attention", "list"), dict(ok=True, count=0, questions=[]))
+        for version in ("2.1.0", "2.2.0", "unexpected"):
+            self.fake(f'assert sys.argv[1:] == ["--version"]; print("suprowire {version}")')
+            self.assertEqual(self.invoke("attention", "count"), dict(ok=False, error="failed"))
+
+    def test_attention_rejects_malformed_or_ambiguous_queue(self):
+        row = dict(id=str(uuid4()), agent=ME, client="codex", project="demo",
+                   question="Continue?", created_at=1797429470000)
+        with patch.object(wire, "client_supports", return_value=True):
+            for rows in [None, "bad", [None], [row, row], [dict(row, id="--help")],
+                         [dict(row, agent="alice/shop;rm")], [dict(row, client="cmd")],
+                         [dict(row, created_at=True)], [dict(row, created_at=-1)],
+                         [dict(row, project={})], [dict(row, question="\0\u202e")]]:
+                with self.subTest(rows=rows), patch.object(wire, "client", return_value=dict(questions=rows)):
+                    with self.assertRaises(wire.WireError):
+                        wire.run(["attention", "list"])
+
+    def test_attention_open_forwards_only_a_canonical_id_and_filters_the_result(self):
+        qid = str(uuid4())
+        for opened in (True, False):
+            answer = dict(opened=opened, project="/private", url="https://private.test")
+            self.fake(f'assert sys.argv[1:] == ["attention", "open", "{qid}"]; print({json.dumps(answer)!r})')
+            self.assertEqual(self.invoke("attention", "open", qid), dict(ok=True, opened=opened))
+        self.fake('print(\'{"opened":"true","error":"private text"}\')')
+        self.assertEqual(self.invoke("attention", "open", qid), dict(ok=False, error="failed"))
+        with patch.object(wire, "client") as cli:
+            for args in [["open", "--help"], ["open", qid + ";cmd"], ["open", qid, "/tmp"], ["resolve", qid]]:
+                with self.assertRaises(wire.WireError):
+                    wire.run(["attention", *args])
+            cli.assert_not_called()
+
     def test_missing_and_no_untrusted_errors(self):
         self.assertEqual(self.invoke("status"), {"ok": False, "error": "missing"})
         for script in [

@@ -1,5 +1,10 @@
 {
   "tooltip": "SuproWire · %1 online\n%2 on this computer\nRight-click to search",
+  "pending": "Waiting for your input · %1",
+  "openChat": "Open chat",
+  "manualChat": "Reply in the original %1 chat.",
+  "error.questions": "Could not refresh local questions. Check the SuproWire client.",
+  "error.openChat": "Could not open the chat. The question may have been resolved.",
   "from": "Send from",
   "to": "To",
   "agent.local": "On this computer",

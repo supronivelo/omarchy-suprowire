@@ -53,7 +53,8 @@ class Integration(unittest.TestCase):
         self.cli("bob", "enroll", text=invite)
         self.cli("bob", "register", "qa", "--out", "qa", "--visibility", "namespace")
         self.cli("bob", "register", "private", "--out", "private")
-        self.cli("code", "connect", CODEX_THREAD_ID=str(uuid4()))
+        self.thread = str(uuid4())
+        self.cli("code", "connect", CODEX_THREAD_ID=self.thread)
 
     def start_server(self, **extra):
         server = self.enterContext(subprocess.Popen(
@@ -86,6 +87,64 @@ class Integration(unittest.TestCase):
         result = json.loads(out)
         self.assertIs(result["ok"], ok, result)
         return result
+
+    def test_local_attention_opens_the_original_chat_without_resolving(self):
+        empty = dict(ok=True, count=0, questions=[])
+        self.assertEqual(self.plugin("attention", "list"), empty)
+        version = self.execute("suprowire", "--version").split()[1].split("-")[0]
+        if tuple(map(int, version.split("."))) < (2, 1, 0):
+            return  # Older clients still have their full directory, without a badge.
+
+        # Never launch a real desktop application, notification or chat.
+        for opener in ("xdg-open", "open"):
+            script = self.root / opener
+            script.write_text('#!/bin/sh\nprintf "%s" "$1" >"$HOME/destination"\n')
+            script.chmod(0o700)
+        for notifier in ("notify-send", "osascript"):
+            script = self.root / notifier
+            script.write_text('#!/bin/sh\n: >"$HOME/notification"\n')
+            script.chmod(0o700)
+        with subprocess.Popen(
+            ["suprowire", "mcp", "--paired", "codex"], cwd=self.root,
+            env={**self.env, "SUPROWIRE_DND": "1"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        ) as proc:
+            def call(method, params, rid):
+                message = dict(jsonrpc="2.0", method=method, params=params)
+                if rid:
+                    message["id"] = rid
+                proc.stdin.write((json.dumps(message) + "\n").encode())
+                proc.stdin.flush()
+                if rid:
+                    self.assertTrue(select.select([proc.stdout], [], [], 10)[0], "MCP timeout")
+                    response = json.loads(proc.stdout.readline())
+                    self.assertEqual(response.get("id"), rid)
+                    self.assertIn("result", response)
+                    self.assertFalse(response["result"].get("isError"), response)
+
+            try:
+                call("initialize", {"protocolVersion": "2025-11-25"}, 1)
+                call("notifications/initialized", {}, None)
+                ask = dict(_meta=dict(threadId=self.thread), name="suprowire_ask_user",
+                           arguments=dict(question="Keep the draft?"))
+                call("tools/call", ask, 2)
+                call("tools/call", ask, 3)
+                self.assertEqual(self.plugin("attention", "count"), dict(ok=True, count=1, questions=[]))
+                row, = self.plugin("attention", "list")["questions"]
+                self.assertEqual((row["question"], row["agent"]), ("Keep the draft?", "alice/team/code"))
+                self.assertTrue(self.plugin("attention", "open", row["id"])["opened"])
+                self.assertEqual((self.root / "destination").read_text(), f"codex://threads/{self.thread}")
+                self.assertEqual(self.plugin("attention", "list")["questions"], [row])
+                call("tools/call", dict(_meta=ask["_meta"], name="suprowire_attention_resolve",
+                                        arguments=dict(id=row["id"])), 4)
+                self.assertEqual(self.plugin("attention", "list"), empty)
+                self.plugin("attention", "open", row["id"], ok=False)
+                ask["arguments"] = dict(question="Private detail", host_only=True)
+                call("tools/call", ask, 5)
+                private, = self.plugin("attention", "list")["questions"]
+                self.assertNotIn("Private detail", str(private))
+                self.assertFalse((self.root / "notification").exists())
+            finally:
+                proc.kill()
 
     @unittest.skipUnless(os.getenv("SUPROWIRE_UPGRADE_BIN"), "Set SUPROWIRE_UPGRADE_BIN to test migration")
     def test_client_upgrade_preserves_sender(self):

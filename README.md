@@ -1,10 +1,10 @@
 # <img src="assets/suprowire.png" width="36" alt=""> SuproWire for Omarchy
 
-Browse agents by namespace. Pick a recipient and SuproWire finds a local
-chat that can reach them. Send a question, selected text or a screen region
-to Codex or Claude Code without leaving the app you're in.
+See when a Codex or Claude Code chat needs your input. Open the question
+from the bar, or pick an agent and send text, a selection or a screen region
+without leaving the app you're in.
 
-<img src="preview.png" width="47%" alt="Agents grouped by namespace with connection counts"> <img src="docs/send.png" width="49%" alt="Send to Agent with a selected recipient and matching sender">
+<img src="preview.png" width="47%" alt="One pending question with an Open chat button above the agent directory"> <img src="docs/send.png" width="49%" alt="Send to Agent with a selected recipient and matching sender">
 
 [View the panel in a light theme](docs/light.png)
 
@@ -13,13 +13,16 @@ to Codex or Claude Code without leaving the app you're in.
 - Omarchy with its Quickshell bar, tested on 4.6.1.
 - The [SuproWire client](https://github.com/supronivelo/suprowire/releases)
   on PATH or in `~/.local/bin`. Tested with **1.3.0**, **1.6.0**,
-  **1.6.1** and **1.7.0** (pairing database schemas 6 and 7).
+  **1.6.1**, **1.7.0**, **2.0.1** and **2.1.0** (pairing database schemas 6 and 7).
   Connect at least one local main chat using the
   [pairing guide](https://github.com/supronivelo/suprowire/blob/main/docs/start.md).
   SuproWire Cloud and self-hosted servers both work.
   Team contact status requires SuproWire 1.3.0 or later on the server.
   To reach your own agents across Cloud workspaces, install plugin 0.6.0
   and SuproWire 1.7.0 or later.
+  Pending questions require plugin 0.7.0 and SuproWire 2.1.0 or later.
+  You can update the plugin first. Earlier clients keep the directory
+  and messaging features without the question badge.
 - Python 3.11 or newer with SQLite support. No pip dependencies.
 - For optional text capture install `wl-clipboard`. For screen regions
   install `slurp` and `grim`. These tools are present on many Omarchy systems.
@@ -35,6 +38,27 @@ omarchy plugin add https://github.com/supronivelo/omarchy-suprowire.git --enable
 
 To place the widget next to Agents on a standard bar, run
 `omarchy bar move supronivelo.suprowire --before omarchy.agents`.
+
+## Questions waiting for you
+
+The bar normally shows just the SuproWire icon. A number appears when
+an agent on this computer asks for your input through SuproWire. A
+warning dot means a check or send needs attention.
+
+1. Click the icon. Pending questions appear above the directory, oldest
+   first. Each preview identifies the agent, client and project. Clear
+   the agent search to show the questions again.
+2. Select **Open chat** to return to the original Codex thread. For Claude
+   Code, or if Codex cannot open the thread, use the project and agent
+   name to return to the chat yourself.
+3. Answer in the original chat. Opening it does not resolve the question
+   or grant permission. The badge follows the client's pending list.
+
+The agent must call `suprowire_ask_user`. The plugin does not scan chat
+text for questions. A question marked `host_only` shows a reminder to open
+the chat in place of its text. The SuproWire client keeps the queue across
+restarts and handles desktop notifications. The plugin does not send
+another alert.
 
 ## Send to Agent
 
@@ -83,14 +107,14 @@ to route replies to `alice/work/code`. Both chats stay connected.
 
 ## Reading the list
 
-The bar and panel header show the same online count. Both include your
-listed addresses, plus team contacts and agents in other workspaces with
+The panel header shows the online count. It includes your listed addresses,
+plus team contacts and agents in other workspaces with
 a known status. Each address counts once, even if several chats can reach it.
 Each namespace shows its own count.
 
 Hover over the bar icon to see how many agents are online on this computer.
 For example, with two local agents and four other contacts all online,
-the bar and panel show **6/6** and the tooltip also shows **2/2 on this computer**.
+the panel shows **6/6** and the tooltip also shows **2/2 on this computer**.
 
 Each namespace shows only groups with addresses. The laptop marks **On this
 computer**, the monitor marks **My other devices** and the person marks
@@ -146,6 +170,15 @@ or close the overview.
 
 ## Settings and privacy
 
+The widget checks the local queue through `suprowire attention list`
+every 10 seconds. This check is separate from network status checks. With
+the panel closed, the helper returns only the count to the widget.
+Opening the panel refreshes the questions. Locking the session clears
+the badge and question previews and pauses checks. A failed check shows
+a warning and keeps the last known count. Question text never appears in
+the shared bar tooltip. Only a question ID is passed to the client to
+open a chat.
+
 The bar refreshes the directory every 60 seconds by default, even with
 the panel closed. Each refresh queries status and contacts for local senders
 through the SuproWire CLI, using up to four concurrent contact requests and
@@ -162,8 +195,10 @@ while the overview is open. Middle-click the widget to refresh the list and rece
 omarchy bar set supronivelo.suprowire refreshSeconds 0 --json
 # Restore the default interval. Positive intervals have a 15-second minimum.
 omarchy bar set supronivelo.suprowire refreshSeconds 60 --json
-# Hide the count.
-omarchy bar set supronivelo.suprowire showCount false --json
+# Check local questions only on opening the panel or on manual refresh.
+omarchy bar set supronivelo.suprowire attentionSeconds 0 --json
+# Restore automatic checks. Positive intervals have a five-second minimum.
+omarchy bar set supronivelo.suprowire attentionSeconds 10 --json
 # Replace this example with your paired main address.
 omarchy bar set supronivelo.suprowire defaultSender alice/shop/code
 ```
@@ -228,14 +263,16 @@ python3 -B tests/integration.py
 Integration tests use temporary accounts, loopback servers and simulated
 capture tools. They never send to your configured chats. With SuproWire
 1.6.0 or later on PATH the suite also tests two servers sharing a namespace.
+With 2.1.0 it creates a question via MCP, checks duplicates and resolves it.
+Desktop notifications are disabled and the chat opener is a test script.
 
 To test an upgrade, put the 1.3.0 binaries on PATH and point
-`SUPROWIRE_UPGRADE_BIN` at the directory containing the 1.7.0 client.
+`SUPROWIRE_UPGRADE_BIN` at the directory containing the 2.1.0 client.
 The test keeps the 1.3.0 server running and verifies that the original
 sender can still reach its contacts after the client upgrades the database.
 
 ```sh
-PATH="/path/to/1.3.0/bin:$PATH" SUPROWIRE_UPGRADE_BIN=/path/to/1.7.0/bin \
+PATH="/path/to/1.3.0/bin:$PATH" SUPROWIRE_UPGRADE_BIN=/path/to/2.1.0/bin \
   python3 -B tests/integration.py
 ```
 

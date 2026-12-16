@@ -65,7 +65,7 @@ const peer = "bob/shop/api"
 const ref = row => model.senderKey(row)
 const addresses = rows => Array.from(rows.filter(r => r.agent), r => r.agent)
 
-test("the bar and panel share the whole directory while the tooltip also counts this computer", () => {
+test("the panel and tooltip share the directory while the tooltip also counts this computer", () => {
   const contacts = ["alice/shop/mac", "alice/shop/home", "alice/shop/test", "alice/shop/build"]
   const data = {
     ok: true, agents: [code, qa],
@@ -177,7 +177,7 @@ test("the widget uses one directory even when closed and translates both tooltip
   assert.doesNotMatch(widget.split("function close() {")[1].split("\n  }")[0], /\bbook\s*=/)
   assert.match(widget, /property string ratio: formatRatio\(book\.online, book\.total\)/)
   assert.match(widget, /property string localRatio: formatRatio\(book\.localOnline, book\.localTotal\)/)
-  assert.match(widget, /text: .*root\.loaded \? root\.ratio/)
+  assert.doesNotMatch(widget, /showCount|text: .*root\.loaded \? root\.ratio/)
   assert.match(widget, /^\s*text: root\.ratio$/m)
   assert.doesNotMatch(widget, /↻/)
   assert.match(widget, /Qt\.MiddleButton.*root\.refresh\(\).*root\.checkDelivery\(\)/)
@@ -186,6 +186,25 @@ test("the widget uses one directory even when closed and translates both tooltip
     const {tooltip} = JSON.parse(read("i18n/" + lang + ".json"))
     assert.deepEqual(tooltip.match(/%\d/g).sort(), ["%1", "%2"])
   }
+})
+
+test("a local question check cannot start a directory refresh or a second notification", () => {
+  const widget = read("BarWidget.qml")
+  const queue = read("Attention.qml")
+  const {defaults} = JSON.parse(read("manifest.json")).barWidget
+  assert.equal(defaults.attentionSeconds, 10)
+  assert.equal(defaults.refreshSeconds, 60)
+  assert.match(widget, /visible: !root\.locked && attention\.count > 0/)
+  assert.match(widget, /text: I18n\.formatNumber\(attention\.count\)/)
+  assert.match(widget, /active: .*attention\.unavailable/)
+  assert.ok(widget.indexOf("Attention {") < widget.indexOf("Directory {"))
+  assert.match(widget, /attention\.lock\(\)/)
+  assert.match(queue, /running: !queue\.app\.locked && queue\.period > 0/)
+  assert.match(queue, /listJob\.start\(\["attention", showing \? "list" : "count"\]\)/)
+  assert.match(queue, /openJob\.start\(\["attention", "open", id\]\)/)
+  assert.match(queue, /if \(!queue\.showing \|\| epoch !== queue\.epoch\) return/)
+  assert.match(queue, /queue\.manualId = questionId/)
+  assert.doesNotMatch(queue, /notify-send|app\.refresh|"directory"|openUrlExternally|execDetached|"resolve"/i)
 })
 
 test("a Cloud contact appears beside collapsed automatic addresses and needs no pairing", () => {
@@ -373,9 +392,9 @@ test("untrusted text is plain and never enters a shared tooltip", () => {
   assert.equal(model.clean("<img src=x>\u202e"), "img src=x")
   assert.match(read("Plain.qml"), /textFormat: Text.PlainText/)
   assert.match(read("Composer.qml"), /textFormat: TextEdit.PlainText/)
-  for (const file of ["AgentRow.qml","BarWidget.qml","Composer.qml","Directory.qml","Pairing.qml"])
+  for (const file of ["AgentRow.qml","Attention.qml","BarWidget.qml","Composer.qml","Directory.qml","Pairing.qml"])
     for (const line of read(file).split("\n").filter(l => l.includes("tooltipText:")))
-      assert.doesNotMatch(line,/\.agent|\.project|\.message|\.recipient|\.lastTarget|\.sender\b/)
+      assert.doesNotMatch(line,/\.agent|\.project|\.question|\.message|\.recipient|\.lastTarget|\.sender\b/)
 })
 
 test("translation catalogs have identical keys", () => {
