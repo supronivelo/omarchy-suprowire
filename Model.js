@@ -86,12 +86,28 @@ function failedReceipt(error) {
   return known.includes(error) ? "error." + error : "uncertain"
 }
 
+function readDirectory(data) {
+  if (!data.ok || !Array.isArray(data.agents)) return directory([])
+  const agents = data.agents.filter(function(row) { return row && address(row.agent) })
+  return directory(agents, data.routes, data.presence, data.remote)
+}
+
+// A direct contact can be another address of the same owner. Only compare
+// owners within the verified routes for this entry, never across servers.
+function agentKind(entry) {
+  if (entry.row.local) return "local"
+  if (!entry.row.team) return "other"
+  const owner = entry.agent.split("/")[0]
+  return entry.sources.some(source => source.split("/")[0] === owner) ? "other" : "team"
+}
+
 // Presence describes an existing contact. It can never create a route.
 function directory(agents, routes, presence, remote) {
   const groups = []
   const byNamespace = Object.create(null)
   const entries = Object.create(null)
   const choices = []
+  let localOnline = 0, localTotal = 0
   function add(row) {
     const ns = namespaceOf(row.agent)
     let group = byNamespace[ns]
@@ -103,6 +119,10 @@ function directory(agents, routes, presence, remote) {
     // Older servers can list a contact without reporting its connection.
     if (!(row.team || row.remote) || row.state !== "unknown") group.total++
     if (connected(row)) group.online++
+    if (row.local) {
+      localTotal++
+      if (connected(row)) localOnline++
+    }
     if (senderKey(row)) group.senders++
     const entry = { row, ns, sources:[], agent:row.agent }
     group.people.push(entry)
@@ -144,36 +164,39 @@ function directory(agents, routes, presence, remote) {
     online += group.online
     total += group.total
     for (const person of group.people) {
+      person.kind = agentKind(person)
       if (person.sources.length) choices.push(person.agent)
       const short = person.agent.replace(/\/[^/]+\//, "/")
       person.search = [person.agent, short, group.ns, person.row.project,
         person.row.client === "claude" ? "claude code" : person.row.client].join(" ").toLowerCase()
     }
   }
-  return {groups, entries, choices, online, total}
+  return {agents, groups, entries, choices, online, total, localOnline, localTotal}
 }
 
-function listing(groups, query, folded) {
+function listing(groups, query, folded, labels) {
   const result = []
   const q = query.trim().toLowerCase()
   for (const group of groups) {
-    const people = q ? group.people.filter(function(p) { return p.search.indexOf(q) >= 0 }) : group.people
-    if (!people.length) continue
+    const sections = {local:[], other:[], team:[], automatic:[]}
+    for (const person of group.people) {
+      const section = person.row.creation_type === "automatic" ? "automatic" : person.kind
+      if (!q || person.search.includes(q) || (labels && labels[section].toLowerCase().includes(q)))
+        sections[section].push(person)
+    }
+    if (!Object.values(sections).some(people => people.length)) continue
     const ns = group.ns
     const needsSender = !group.senders && !group.reachable
     const collapsed = !q && (typeof folded[ns] === "boolean" ? folded[ns] : !group.online && needsSender)
     result.push({header:true, ns, online:group.online, total:group.total, collapsed})
     if (collapsed) continue
-    const automatic = []
-    for (const person of people) {
-      if (person.row.creation_type === "automatic") automatic.push(person)
-      else result.push(person)
-    }
-    if (automatic.length) {
-      const foldKey = "automatic/" + ns
-      const hidden = !q && folded[foldKey] !== false
-      result.push({header:true, automatic:true, ns, foldKey, total:automatic.length, collapsed:hidden})
-      if (!hidden) for (const person of automatic) result.push(person)
+    for (const section of Object.keys(sections)) {
+      const people = sections[section]
+      if (!people.length) continue
+      const foldKey = section + "/" + ns
+      const hidden = !q && (typeof folded[foldKey] === "boolean" ? folded[foldKey] : section === "automatic")
+      result.push({header:true, section, ns, foldKey, total:people.length, collapsed:hidden})
+      if (!hidden) for (const person of people) result.push(person)
     }
     if (needsSender) result.push({connect:true, ns})
   }

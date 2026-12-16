@@ -318,7 +318,7 @@ def checked_contacts(main, identity, *, remote=False):
 
 
 def directory():
-    """Only opened panels need the contacts reachable from each local sender."""
+    """Fetch one verified directory for both the bar count and the panel."""
     origins = {}
     summary, mains = snapshot(origins)
     senders = [mains[row["agent"]] for row in summary["agents"] if row["sender"]]
@@ -430,6 +430,12 @@ def directory():
     result["partial"] = partial
     if remote:
         result["remote"] = remote
+    # Never displace a contact or reveal a workspace absent from this directory.
+    spaces = {namespace(row["agent"]) for row in summary["agents"]}
+    spaces.update(namespace(target) for targets in remote.values() for target in targets)
+    folded = preferences.load_folds(spaces)
+    if len(json.dumps(folded, separators=(",", ":"))) <= remaining:
+        result["folded"] = folded
     return result
 
 

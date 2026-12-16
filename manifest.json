@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "supronivelo.suprowire",
   "name": "SuproWire",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "author": "Supro Nivelo",
   "license": "Apache-2.0",
   "description": "Browse Codex and Claude Code agents by namespace and send text or a screen region from a matching chat.",

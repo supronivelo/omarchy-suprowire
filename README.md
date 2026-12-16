@@ -38,15 +38,12 @@ To place the widget next to Agents on a standard bar, run
 
 ## Send to Agent
 
-1. Click the **SuproWire** icon. Click a namespace to fold or expand it.
-   Each namespace keeps **Automatic senders** collapsed by default.
-   These addresses were created on demand when sending a message. Chats
-   you connected yourself stay in the main list, even with generated names.
-   Each row shows the full address. Hover for the client, project and
-   an indication of whether SuproWire generated the original name.
-   The counts include both groups. Search reveals hidden matches.
-   Search across groups by address, client, project or namespace. Right-click
-   the icon to focus search. Use ↑ and ↓ to select a result and Enter to open it.
+1. Click the **SuproWire** icon. Expand or collapse any namespace or
+   group by clicking its heading. The plugin remembers each choice on
+   this computer, including after a restart. Right-click the bar icon to
+   search by address, client, project, group or namespace. Searching
+   reveals hidden matches. Clear the search to restore your groups.
+   Use ↑ and ↓ to select a result and Enter to open it.
 2. Click a recipient marked **›**. Check **Send from** in the draft. The
    plugin offers local main chats that can reach the recipient. Direct
    contacts in the same namespace take priority. It suggests the last successful
@@ -63,8 +60,8 @@ To place the widget next to Agents on a standard bar, run
    panel also discards a draft. Sending to an offline receiver queues
    the message on your server.
 5. The panel shows the latest confirmed receipt for your last send.
-   Use refresh to check again. If confirmation failed, retry the unchanged
-   draft before closing the panel to reuse the same request ID.
+   Middle-click the bar icon to check again. If confirmation failed, retry
+   the unchanged draft before closing the panel to reuse the same request ID.
 
 Replies return to the selected address's main chat. The sender's original
 message is in SuproWire history and may not appear in that chat. Someone
@@ -86,10 +83,26 @@ to route replies to `alice/work/code`. Both chats stay connected.
 
 ## Reading the list
 
-The bar counts your connected receivers out of your listed addresses.
-The panel and namespace counts also include team contacts and your agents
-in other workspaces with a known status.
-Each address counts once, even when several local chats can contact it.
+The bar and panel header show the same online count. Both include your
+listed addresses, plus team contacts and agents in other workspaces with
+a known status. Each address counts once, even if several chats can reach it.
+Each namespace shows its own count.
+
+Hover over the bar icon to see how many agents are online on this computer.
+For example, with two local agents and four other contacts all online,
+the bar and panel show **6/6** and the tooltip also shows **2/2 on this computer**.
+
+Each namespace shows only groups with addresses. The laptop marks **On this
+computer**, the monitor marks **My other devices** and the person marks
+**Team**. A teammate's address belongs to someone else. Your own addresses
+without a local pairing appear under **My other devices**, even when offline.
+
+The robot marks **Automatic senders**, addresses created on demand to
+route replies. This group starts collapsed. Chats you connected yourself
+stay in their regular groups even if SuproWire generated their names.
+Counts include collapsed groups and stay the same while you search.
+Hover over an address for its connection status and any available client,
+project and naming details.
 
 | Status | Meaning |
 | --- | --- |
@@ -133,13 +146,16 @@ or close the overview.
 
 ## Settings and privacy
 
-The status count refreshes every 60 seconds by default. Opening the panel
-refreshes status. Only an open overview also queries contacts for local
-senders through the SuproWire CLI, using up to four concurrent requests
-and 64 profiles. A failed or skipped lookup shows a warning. The plugin
-checks the selected pairing and contact again before sending.
+The bar refreshes the directory every 60 seconds by default, even with
+the panel closed. Each refresh queries status and contacts for local senders
+through the SuproWire CLI, using up to four concurrent contact requests and
+64 profiles. Set `refreshSeconds` to `0` for manual refresh only.
+Opening the panel shows the last directory from memory and refreshes it.
+Locking the session clears the directory and pauses refreshes.
+A failed or skipped lookup shows a warning. The plugin checks the selected
+pairing and contact again before sending.
 The plugin checks the last receipt up to 15 times at four-second intervals
-while the overview is open. Middle-click the widget to refresh status.
+while the overview is open. Middle-click the widget to refresh the list and receipt.
 
 ```sh
 # Disable periodic status checks. Open the panel to refresh.
@@ -158,8 +174,10 @@ If the database schema changes, sending stops until the helper supports it.
 The plugin does not pair, move or share addresses. After a successful send
 it remembers one pairing per recipient namespace using hashed identifiers in
 `$XDG_STATE_HOME/omarchy-suprowire` (normally `~/.local/state/omarchy-suprowire`).
-Deleting this directory clears those preferences. Replaced pairings
-automatically stop matching.
+The same directory stores up to 2,560 recent group and namespace choices in
+`folds.json` as hashed keys and boolean values. Remove just this file to
+reset the groups. Deleting the directory also clears the sender preferences.
+Replaced pairings automatically stop matching.
 
 Selection, clipboard and region capture run only when you request them.
 Draft text travels over standard input. Screenshots are held in a private
@@ -174,6 +192,9 @@ chat and AI model can read the message. Check the preview for secrets.
 ```sh
 omarchy plugin update supronivelo.suprowire
 ```
+
+If the bar still shows the old count after updating, run
+`omarchy-shell shell reloadPlugins` to reload the widget.
 
 To uninstall, remove any shortcut you added, then run
 

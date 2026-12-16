@@ -12,14 +12,23 @@ Column {
   required property real availableHeight
   readonly property Item focusItem: search
   property var folded: ({})
+  property var edits: ({})
+  readonly property var labels: ({
+    local: strings.t("agent.local"), other: strings.t("group.other"),
+    team: strings.t("group.team"), automatic: strings.t("automaticSenders")
+  })
   readonly property string query: search.text.trim()
-  readonly property var listing: Model.listing(app.book.groups, query, folded)
+  readonly property var listing: Model.listing(app.book.groups, query, folded, labels)
   spacing: Style.space(7)
 
   function reset() {
     search.clear()
     people.currentIndex = -1
     people.positionViewAtBeginning()
+    if (app.locked) {
+      folded = ({})
+      edits = ({})
+    }
   }
 
   function focusSearch() {
@@ -29,10 +38,47 @@ Column {
 
   function fold(entry) {
     if (query) return
-    const next = Object.assign({}, folded)
-    next[entry.foldKey || entry.ns] = !entry.collapsed
-    folded = next
+    keepPosition()
+    const key = entry.foldKey || entry.ns
+    edits[key] = !entry.collapsed
+    saveJob.pending[key] = edits[key]
+    folded = Object.assign({}, folded, edits)
+    saveJob.flush()
     search.forceActiveFocus()
+  }
+
+  // Replacing a ListView model resets the viewport, even if only rows below
+  // the clicked heading changed. Clamp to the end when the list shrinks.
+  function keepPosition() {
+    if (!query && app.opened && !people.atYBeginning)
+      Qt.callLater(restorePosition, people.contentY - people.originY)
+  }
+
+  function restorePosition(offset) {
+    if (query || !app.opened) return
+    people.forceLayout()
+    people.contentY = people.originY + Math.max(0, Math.min(offset, people.contentHeight - people.height))
+  }
+
+  // A directory refresh can start before a click and finish after its save.
+  // Keep the new setting until we see it reflected in a later snapshot.
+  function restoreFolds(saved) {
+    keepPosition()
+    for (const key of Object.keys(edits))
+      if (saved[key] === edits[key]) delete edits[key]
+    folded = Object.assign({}, saved, edits)
+  }
+
+  Request {
+    id: saveJob
+    program: "preferences.py"
+    property var pending: ({})
+    function flush() {
+      if (running || !Object.keys(pending).length) return
+      start(["save"], JSON.stringify(pending))
+      pending = ({})
+    }
+    onResult: Qt.callLater(flush)
   }
 
   function selectable(entry) {
@@ -113,6 +159,7 @@ Column {
 
   ListView {
     id: people
+    readonly property bool scrollable: contentHeight > height + 1
     width: parent.width
     height: Math.min(contentHeight, Style.space(570),
       Math.max(Style.space(100), directory.availableHeight - search.height - directory.spacing))
@@ -122,7 +169,7 @@ Column {
     currentIndex: -1
     boundsBehavior: Flickable.StopAtBounds
     Controls.ScrollBar.vertical: Controls.ScrollBar {
-      policy: people.contentHeight > people.height + 1 ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AsNeeded
+      policy: people.scrollable ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AsNeeded
     }
 
     delegate: Loader {
@@ -130,43 +177,64 @@ Column {
       required property int index
       required property var modelData
       readonly property bool highlighted: people.currentIndex === index
-      width: ListView.view.width
+      width: ListView.view.width - (people.scrollable ? Style.space(7) : 0)
       sourceComponent: modelData.header ? heading : modelData.connect ? setup : person
 
       Component {
         id: heading
         Rectangle {
-          readonly property bool nested: !!cell.modelData.automatic
           id: groupHeading
-          implicitHeight: Style.space(32)
+          readonly property string section: cell.modelData.section || ""
+          readonly property string arrow: cell.modelData.collapsed ? "▸" : "▾"
+          implicitHeight: Style.space(section ? 31 : 35)
           radius: Style.cornerRadius
           activeFocusOnTab: !directory.query
+          Accessible.role: Accessible.Button
+          Accessible.name: label.text
+          Accessible.expandable: !directory.query
+          Accessible.expanded: !cell.modelData.collapsed
+          Accessible.onPressAction: directory.fold(cell.modelData)
           color: !directory.query && (activeFocus || over.hovered)
             ? Style.hoverFillFor(directory.app.ink, directory.app.accent) : "transparent"
           RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: Style.space(groupHeading.nested ? 22 : 5)
+            anchors.leftMargin: Style.space(groupHeading.section ? 15 : 5)
             anchors.rightMargin: Style.space(9)
-            spacing: Style.space(8)
+            spacing: Style.space(9)
             Plain {
-              color: groupHeading.nested ? directory.app.muted : directory.app.wireBlue
-              text: cell.modelData.collapsed ? "▸" : "▾"
+              visible: !groupHeading.section
+              opacity: directory.query ? 0 : 1
+              color: directory.app.wireBlue
+              text: groupHeading.arrow
+            }
+            GroupIcon {
+              visible: !!groupHeading.section
+              section: groupHeading.section
+              ink: directory.app.wireBlue
             }
             Plain {
-              text: groupHeading.nested ? directory.strings.t("automaticSenders") : cell.modelData.ns.toUpperCase()
-              Layout.maximumWidth: parent.width * (groupHeading.nested ? 0.8 : 0.65)
+              id: label
+              text: groupHeading.section ? directory.labels[groupHeading.section] : cell.modelData.ns.toUpperCase()
+              Layout.maximumWidth: parent.width * (groupHeading.section ? 0.8 : 0.65)
               font.pixelSize: Style.font.bodySmall
-              font.bold: !groupHeading.nested
-              color: groupHeading.nested ? directory.app.muted : directory.app.wireBlue
+              font.bold: true
+              color: groupHeading.section ? directory.app.muted : directory.app.wireBlue
             }
             Rectangle {
               Layout.fillWidth: true
               height: 1
-              color: Qt.alpha(directory.app.ink, 0.17)
+              color: groupHeading.section ? "transparent" : Qt.alpha(directory.app.ink, 0.17)
             }
             Plain {
-              text: groupHeading.nested ? I18n.formatNumber(cell.modelData.total)
-                : I18n.formatNumber(cell.modelData.online) + "/" + I18n.formatNumber(cell.modelData.total)
+              visible: !groupHeading.section || groupHeading.section === "automatic"
+              text: groupHeading.section ? I18n.formatNumber(cell.modelData.total)
+                : directory.app.formatRatio(cell.modelData.online, cell.modelData.total)
+              color: directory.app.muted
+              font.pixelSize: Style.font.bodySmall
+            }
+            Plain {
+              visible: !!groupHeading.section && !directory.query
+              text: groupHeading.arrow
               color: directory.app.muted
               font.pixelSize: Style.font.bodySmall
             }

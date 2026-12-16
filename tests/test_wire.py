@@ -217,6 +217,18 @@ else:
         self.assertFalse(result["partial"])
         self.assertNotIn(str(self.root), str(result))
 
+    def test_directory_keeps_preferences_private_and_independent_from_routing(self):
+        second = dict(IDENTITY, agent="alice/shop/review", agent_id=12, contacts=[])
+        self.fake_directory(f"print({json.dumps(second)!r})")
+        before = self.invoke("directory")
+        wire.preferences.save_folds({"shop": False, "local/shop": True, "team/private": True})
+        after = self.invoke("directory")
+        self.assertEqual(after.pop("folded"), {"shop": False, "local/shop": True})
+        self.assertEqual(before.pop("folded"), {})
+        self.assertEqual(before, after)
+        (wire.preferences.state_dir() / "folds.json").write_text("oops")
+        self.assertEqual(self.invoke("directory"), dict(before, folded={}))
+
     def test_presence_is_limited_to_verified_contacts_and_known_states(self):
         second = dict(IDENTITY, agent="alice/shop/review", agent_id=12, contacts=[
             dict(agent=PEER, state="online", client="secret"),
@@ -353,6 +365,7 @@ else:
                 wire.delivery(self.ref, str(uuid4()))
 
     def test_desktop_routes_anchored_to_main_pairing(self):
+        wire.preferences.save_folds({"other/studio": True})
         key, mid = str(uuid4()), str(uuid4())
         generation = wire.sender(ME)["generation"]
         rows = [dict(agent=ME, state="online", current=False, client="codex", project="demo")]
@@ -382,6 +395,7 @@ else:
         self.assertEqual(before["routes"], {self.ref: [PEER]})
         self.assertEqual(before["remote"], {self.ref: [TARGET]})
         self.assertEqual(before["presence"], {TARGET: "online"})
+        self.assertEqual(before["folded"], {"other/studio": True})
         for secret in (generation, "https://", str(self.root)):
             self.assertNotIn(secret, str(before))
         self.assertEqual(self.invoke("send", self.ref, TARGET, key, body=b"private"),

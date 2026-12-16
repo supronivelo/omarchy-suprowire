@@ -63,6 +63,130 @@ const code = local("alice/shop/code")
 const qa = local("alice/shop/qa")
 const peer = "bob/shop/api"
 const ref = row => model.senderKey(row)
+const addresses = rows => Array.from(rows.filter(r => r.agent), r => r.agent)
+
+test("the bar and panel share the whole directory while the tooltip also counts this computer", () => {
+  const contacts = ["alice/shop/mac", "alice/shop/home", "alice/shop/test", "alice/shop/build"]
+  const data = {
+    ok: true, agents: [code, qa],
+    routes: {[ref(code)]: [qa.agent, ...contacts], [ref(qa)]: [code.agent, ...contacts]},
+    presence: Object.fromEntries(contacts.map(a => [a, "online"]))
+  }
+  const counts = book => [book.online, book.total, book.localOnline, book.localTotal]
+  const first = model.readDirectory(data)
+  assert.deepEqual(counts(first), [6, 6, 2, 2])
+  assert.deepEqual([first.groups[0].online, first.groups[0].total], [6, 6])
+  data.presence[contacts[0]] = "offline"
+  assert.deepEqual(counts(model.readDirectory(data)), [5, 6, 2, 2])
+  data.agents[1] = {...qa, state:"paused"}
+  assert.deepEqual(counts(model.readDirectory(data)), [4, 6, 1, 2])
+  assert.deepEqual(counts(model.readDirectory({...data, ok:false})), [0, 0, 0, 0])
+})
+
+test("a local receiver need not be a sender and a listed address need not be local", () => {
+  const reply = {...qa, sender:false, state:"replies_only", creation_type:"automatic"}
+  const elsewhere = {agent:"alice/shop/mac", local:false, state:"online"}
+  const target = "alice/lab/home"
+  const book = model.readDirectory({
+    ok:true, agents:[code, reply, elsewhere, code, null, {...qa, agent:"<img>"}],
+    routes:{[ref(code)]:[elsewhere.agent, peer]}, remote:{[ref(code)]:[target]},
+    presence:{[target]:"offline", [peer]:"unknown"}
+  })
+  assert.deepEqual([book.online, book.total, book.localOnline, book.localTotal], [3, 4, 2, 2])
+  assert.deepEqual(Array.from(book.entries[target].sources), [code.agent])
+  assert.deepEqual(Array.from(book.groups, g => [g.ns, g.online, g.total]), [["shop",3,3], ["lab",0,1]])
+})
+
+test("icons distinguish this computer, other addresses of the same owner and teammates", () => {
+  const elsewhere = "alice/shop/mac"
+  const remote = "alice/lab/home"
+  const other = "alice2/shop/mac"
+  const agents = [code, {...qa, sender:false, state:"offline"}, {agent:"alice/shop/listed", local:false}]
+  const book = model.directory(agents, {[ref(code)]:[elsewhere, other, qa.agent]}, {}, {[ref(code)]:[remote]})
+  const kind = address => model.agentKind(book.entries[address])
+  assert.equal(kind(code.agent), "local")
+  assert.equal(kind(qa.agent), "local")
+  assert.equal(kind(elsewhere), "other")
+  assert.equal(kind(remote), "other")
+  assert.equal(kind("alice/shop/listed"), "other")
+  assert.equal(kind(other), "team")
+  const multi = model.directory([local(peer), code], {[ref(local(peer))]:[elsewhere], [ref(code)]:[elsewhere]})
+  assert.equal(model.agentKind(multi.entries[elsewhere]), "other")
+})
+
+test("each namespace groups addresses by role, with automatic origins counted only once", () => {
+  const mac = "alice/shop/mac"
+  const reply = {...local("alice/shop/return"), creation_type:"automatic", state:"replies_only", sender:false}
+  const book = model.directory([reply, code, qa], {[ref(code)]:[peer, mac, qa.agent, reply.agent]},
+    {[peer]:"online", [mac]:"offline"})
+  const rows = model.listing(book.groups, "", {})
+  assert.deepEqual(Array.from(rows.slice(1), r => r.header
+    ? [r.ns, r.section, r.foldKey, r.total, r.collapsed] : r.agent), [
+    ["shop", "local", "local/shop", 2, false], code.agent, qa.agent,
+    ["shop", "other", "other/shop", 1, false], mac,
+    ["shop", "team", "team/shop", 1, false], peer,
+    ["shop", "automatic", "automatic/shop", 1, true]
+  ])
+  assert.deepEqual([rows[0].online, rows[0].total], [4, 5])
+  assert.equal(model.agentKind(book.entries[reply.agent]), "local")
+  const folded = {"local/shop":true, "other/shop":true, "automatic/shop":false}
+  assert.deepEqual(addresses(model.listing(book.groups, "", folded)), [peer, reply.agent])
+  assert.deepEqual(addresses(model.listing(book.groups, "", {...folded, "team/shop":true})), [reply.agent])
+})
+
+test("section folds are scoped to a namespace and search temporarily reveals offline teammates", () => {
+  const dev = local("alice/constructor/code")
+  const api = "bob/constructor/api"
+  const web = "bob/constructor/web"
+  const book = model.directory([code, dev], {[ref(code)]:[peer], [ref(dev)]:[api, web]},
+    {[peer]:"online", [api]:"offline", [web]:"online"})
+  const normal = model.listing(book.groups, "", {})
+  assert.deepEqual(Array.from(normal.filter(r => r.section), r => r.foldKey),
+    ["local/shop", "team/shop", "local/constructor", "team/constructor"])
+  const folded = Object.freeze({"team/constructor":true, "local/shop":true})
+  const before = model.listing(book.groups, "", folded)
+  assert.deepEqual(addresses(before), [peer, dev.agent])
+  const hidden = Object.freeze({...folded, shop:true, "team/shop":true})
+  const matches = model.listing(book.groups, " BOB/api ", hidden)
+  assert.deepEqual(addresses(matches), [peer, api])
+  const headers = matches.filter(r => r.header)
+  assert.ok(headers.every(r => r.collapsed === false))
+  assert.deepEqual(Array.from(headers, r => r.section ? [r.foldKey, r.total] : [r.ns, r.online, r.total]),
+    [["shop", 2, 2], ["team/shop", 1], ["constructor", 2, 3], ["team/constructor", 1]])
+  assert.deepEqual(addresses(model.listing(book.groups, "", hidden)), [dev.agent])
+  assert.deepEqual(addresses(model.listing(book.groups, "", {...folded, constructor:true})), [peer])
+})
+
+test("localized section names reveal all matching agents, including automatic senders", () => {
+  const mac = "alice/shop/mac"
+  const reply = {...qa, creation_type:"automatic"}
+  const book = model.directory([code, reply], {[ref(code)]:[peer, mac]})
+  const labels = {local:"Na tomto počítači", other:"Moje další zařízení", team:"Tým", automatic:"Automatičtí odesílatelé"}
+  const search = q => addresses(model.listing(book.groups, q, {shop:true}, labels))
+  assert.deepEqual(search("POČÍTAČ"), [code.agent])
+  assert.deepEqual(search("další"), [mac])
+  assert.deepEqual(search("tým"), [peer])
+  assert.deepEqual(search("odesílatelé"), [reply.agent])
+  assert.deepEqual(search("bob/api"), [peer])
+})
+
+test("the widget uses one directory even when closed and translates both tooltip counts", () => {
+  const widget = read("BarWidget.qml")
+  assert.match(widget, /statusJob\.start\(\["directory"\]\)/)
+  assert.match(widget, /root\.book = Model\.readDirectory\(data\)/)
+  assert.doesNotMatch(widget.split("function close() {")[1].split("\n  }")[0], /\bbook\s*=/)
+  assert.match(widget, /property string ratio: formatRatio\(book\.online, book\.total\)/)
+  assert.match(widget, /property string localRatio: formatRatio\(book\.localOnline, book\.localTotal\)/)
+  assert.match(widget, /text: .*root\.loaded \? root\.ratio/)
+  assert.match(widget, /^\s*text: root\.ratio$/m)
+  assert.doesNotMatch(widget, /↻/)
+  assert.match(widget, /Qt\.MiddleButton.*root\.refresh\(\).*root\.checkDelivery\(\)/)
+  assert.match(widget, /tooltipText: .*root\.ratio.*\n\s*\.arg\(.*root\.localRatio/)
+  for (const lang of ["en", "cs"]) {
+    const {tooltip} = JSON.parse(read("i18n/" + lang + ".json"))
+    assert.deepEqual(tooltip.match(/%\d/g).sort(), ["%1", "%2"])
+  }
+})
 
 test("a Cloud contact appears beside collapsed automatic addresses and needs no pairing", () => {
   const target = "alice/lab/code"
@@ -77,11 +201,12 @@ test("a Cloud contact appears beside collapsed automatic addresses and needs no 
   assert.deepEqual(Array.from(book.entries[target].sources), [code.agent, qa.agent])
   assert.equal(model.suggest(agents, book.entries[target].sources, ref(qa), ""), qa.agent)
   const rows = model.listing(book.groups, "", {}).filter(r => r.ns === "lab")
-  assert.equal(rows.length, 3)
+  assert.equal(rows.length, 4)
   assert.deepEqual([rows[0].online, rows[0].total], [2,2])
-  assert.equal(rows[1].agent, target)
-  assert.ok(rows[2].automatic && rows[2].collapsed)
-  assert.equal(model.listing(book.groups, target, {lab:true})[1].agent, target)
+  assert.equal(rows[1].section, "other")
+  assert.equal(rows[2].agent, target)
+  assert.ok(rows[3].section === "automatic" && rows[3].collapsed)
+  assert.deepEqual(addresses(model.listing(book.groups, target, {lab:true})), [target, reply.agent])
   const offline = model.directory([code], {}, {[target]:"offline"}, {[ref(code)]:[target]})
   assert.equal(model.listing(offline.groups, "", {}).at(-1).agent, target)
   assert.equal(model.directory(agents, {}, {[target]:"online"}).entries[target], undefined)
@@ -138,7 +263,7 @@ test("contacts count once per address, with local status preferred and no new ro
   assert.equal(model.status(book.entries[peer].row), "online")
   assert.equal(model.statusDetail(book.entries[peer].row), "")
   assert.equal(book.entries[qa.agent].row, qa)
-  assert.equal(model.listing(book.groups, "bob/api", {})[1].agent, peer)
+  assert.deepEqual(addresses(model.listing(book.groups, "bob/api", {})), [peer])
   assert.equal(book.entries["bob/test/api"], undefined)
   assert.equal(book.entries["bob/shop/secret"], undefined)
   assert.deepEqual(Array.from(book.choices), [code.agent, qa.agent, peer])
@@ -204,27 +329,27 @@ test("search reveals collapsed groups and setup is offered only without a sender
   assert.equal(rows.some(r => r.agent === code.agent), false)
   assert.equal(rows.find(r => r.ns === "default").collapsed, true)
   assert.deepEqual(Array.from(rows.filter(r => r.connect), r => r.ns), ["cloud","constructor"])
-  assert.equal(model.listing(book.groups, " MARKET ", {shop:true})[1].agent, code.agent)
-  assert.equal(model.listing(book.groups, "default", {})[1].agent, "alice/other")
+  assert.deepEqual(addresses(model.listing(book.groups, " MARKET ", {shop:true})), [code.agent])
+  assert.deepEqual(addresses(model.listing(book.groups, "default", {})), ["alice/other"])
   assert.equal(model.listing(book.groups, "missing", {}).length, 0)
 })
 
 test("the directory shows the full address even with a single owner and repeated names", () => {
   const agents = [local("alice/shop/code"), local("alice/lab/code")]
   const rows = model.listing(model.directory(agents, {}).groups, "code", {})
-  assert.deepEqual(Array.from(rows.filter(r => r.agent), r => r.agent), ["alice/shop/code", "alice/lab/code"])
+  assert.deepEqual(addresses(rows), ["alice/shop/code", "alice/lab/code"])
   assert.match(read("AgentRow.qml"), /^\s*text: item\.entry\.agent$/m)
 })
 
-test("only automatic origins fold, independently per namespace, and search reveals them", () => {
+test("only automatic origins fold by default, independently per namespace, and search reveals them", () => {
   const hidden = {agent:"alice/shop/renamed", creation_type:"automatic", state:"online"}
   const other = {agent:"alice/renamed", creation_type:"automatic", state:"replies_only"}
   const named = {agent:"alice/shop/codex-0123456789", creation_type:"generated", state:"replies_only"}
   const book = model.directory([hidden, named, {...code, creation_type:"manual"}, other], {[ref(code)]:[hidden.agent]})
   const rows = model.listing(book.groups, "", {})
-  assert.deepEqual(Array.from(rows.filter(r => r.agent), r => r.agent), [named.agent, code.agent])
+  assert.deepEqual(addresses(rows), [code.agent, named.agent])
   assert.deepEqual([rows[0].online, rows[0].total], [3,3])
-  const header = rows.find(r => r.automatic)
+  const header = rows.find(r => r.section === "automatic")
   assert.equal(header.total, 1)
   const unfolded = {[header.foldKey]:false}
   const open = model.listing(book.groups, "", unfolded)

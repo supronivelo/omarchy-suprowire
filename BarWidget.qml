@@ -29,8 +29,7 @@ Ui.BarWidget {
   property string problem: ""
   property string sender: ""
   property string recipient: ""
-  property var agents: []
-  property var contacts: ({})
+  property var book: Model.directory([])
   property var remembered: ({})
   property string receipt: ""
   readonly property bool receiptError: receipt.startsWith("error.")
@@ -47,12 +46,12 @@ Ui.BarWidget {
   readonly property bool lightPanel: Util.luminance(Commons.Color.popups.background) > 0.3
   readonly property color wireBlue: lightPanel ? "#265cfa" : "#709bff"
   readonly property color wireMint: lightPanel ? "#00765f" : "#5deec6"
-  readonly property var book: Model.directory(agents, contacts.routes, contacts.presence, contacts.remote)
+  readonly property var agents: book.agents
   readonly property var choices: book.choices
   readonly property var sources: book.entries[recipient] ? book.entries[recipient].sources : []
   readonly property string senderRef: sources.indexOf(sender) >= 0 ? Model.senderKey(Model.find(agents, sender)) : ""
-  // The bar tracks our receivers even with the directory closed.
-  readonly property string ownRatio: I18n.formatNumber(agents.filter(Model.connected).length) + "/" + I18n.formatNumber(agents.length)
+  readonly property string ratio: formatRatio(book.online, book.total)
+  readonly property string localRatio: formatRatio(book.localOnline, book.localTotal)
   readonly property int period: Math.max(0, Math.min(3600, Number(setting("refreshSeconds", 60)) || 0))
   readonly property bool locked: !!bar && bar.sessionLocked === true
   readonly property bool busy: sendJob.running || grab.running || snipping
@@ -61,9 +60,12 @@ Ui.BarWidget {
     && editor.message.length <= 16000
   readonly property var recipientRow: book.entries[recipient] ? book.entries[recipient].row : null
 
+  function formatRatio(online, total) {
+    return I18n.formatNumber(online) + "/" + I18n.formatNumber(total)
+  }
+
   function open() {
     if (locked || opened) return
-    session++
     opened = true
     if (!composing) {
       directory.reset()
@@ -75,8 +77,6 @@ Ui.BarWidget {
     opened = false
     pairing = ""
     if (!sendJob.running) clearDraft()
-    contacts = ({})
-    remembered = ({})
     directory.reset()
   }
 
@@ -132,8 +132,7 @@ Ui.BarWidget {
   function refresh() {
     if (locked || !overview || statusJob.running) return
     statusJob.session = session
-    statusJob.full = opened
-    statusJob.start([opened ? "directory" : "status"])
+    statusJob.start(["directory"])
   }
 
   function send() {
@@ -171,7 +170,19 @@ Ui.BarWidget {
   }
 
   Component.onCompleted: Qt.callLater(function(){ if (root.period > 0) root.refresh() })
-  onLockedChanged: if (locked) close()
+  onLockedChanged: {
+    if (locked) {
+      session++
+      button.hideOwnTooltip()
+      close()
+      book = Model.directory([])
+      remembered = ({})
+      loaded = false
+      problem = ""
+      unavailable = false
+      hiddenNamespaces = ""
+    } else if (period > 0) Qt.callLater(root.refresh)
+  }
   Timer {
     running: root.period > 0 && !root.locked && root.overview
     repeat: true
@@ -198,22 +209,20 @@ Ui.BarWidget {
   Request {
     id: statusJob
     property int session
-    property bool full
     onResult: function(data) {
-      // A late background poll cannot replace the directory, or change a draft.
+      // Share a lookup across open/close, but never across a lock or a successful send.
       if (!root.overview || root.locked) return
-      if (root.opened && (!full || session !== root.session)) {
-        Qt.callLater(root.refresh)
+      if (session !== root.session) {
+        if (root.opened || root.period > 0) Qt.callLater(root.refresh)
         return
       }
-      root.loaded = true
       root.problem = data.ok ? "" : (data.error || "failed")
-      root.unavailable = data.unavailable > 0 || (root.opened && !!data.partial)
+      root.unavailable = data.unavailable > 0 || !!data.partial
       root.hiddenNamespaces = Model.hiddenNames(data.ambiguous)
-      root.agents = data.ok && Array.isArray(data.agents)
-        ? data.agents.filter(function(row){return row && Model.address(row.agent)}) : []
-      root.contacts = root.opened && data.ok ? {routes:data.routes, presence:data.presence, remote:data.remote} : ({})
-      root.remembered = root.opened && data.ok && data.remembered ? data.remembered : ({})
+      if (data.ok && data.folded) directory.restoreFolds(data.folded)
+      root.book = Model.readDirectory(data)
+      root.remembered = data.ok && data.remembered ? data.remembered : ({})
+      root.loaded = true
     }
   }
 
@@ -244,10 +253,14 @@ Ui.BarWidget {
         root.receipt = "saved"
         root.checks = 0
         root.clearDraft()
-        if (root.opened) {
+        if (!root.locked) {
+          // A lookup started before this send may still have the previous sender.
+          if (statusJob.running) root.session++
           const recent = Object.assign({}, root.remembered)
           recent[Model.namespaceOf(targetAddress)] = forSender
           root.remembered = recent
+        }
+        if (root.opened) {
           directory.reset()
           directory.focusSearch()
         }
@@ -291,7 +304,11 @@ Ui.BarWidget {
     hasVisualContent: true
     fixedWidth: root.vertical ? -1 : Math.max(Style.bar.iconSlot, markRow.implicitWidth + Style.space(10))
     fixedHeight: root.vertical ? Style.bar.iconSlot : -1
-    tooltipText: strings.t("tooltip").arg(root.loaded && !root.problem ? root.ownRatio : "—")
+    tooltipText: strings.t("tooltip").arg(root.loaded && !root.problem ? root.ratio : "—")
+      .arg(root.loaded && !root.problem ? root.localRatio : "—")
+    onTooltipTextChanged: {
+      if (tooltipHovered && bar && !root.opened && !root.locked) bar.showTooltip(button, tooltipText)
+    }
 
     Row {
       id: markRow
@@ -315,7 +332,7 @@ Ui.BarWidget {
         id: countLabel
         visible: !root.vertical && root.setting("showCount", true)
         anchors.verticalCenter: parent.verticalCenter
-        text: root.problem ? "!" : root.loaded ? root.ownRatio : "…"
+        text: root.problem ? "!" : root.loaded ? root.ratio : "…"
         color: button.active ? button.activeColor : button.foreground
         font.family: button.fontFamily
         font.pixelSize: button.fontSize
@@ -324,7 +341,7 @@ Ui.BarWidget {
     }
     onPressed: function(b) {
       if (b === Qt.RightButton) root.compose()
-      else if (b === Qt.MiddleButton) root.refresh()
+      else if (b === Qt.MiddleButton) { root.refresh(); root.checkDelivery() }
       else root.toggle()
     }
   }
@@ -402,14 +419,7 @@ Ui.BarWidget {
             Plain {
               visible: root.overview && root.loaded && !root.problem
               color: root.muted
-              text: I18n.formatNumber(root.book.online) + "/" + I18n.formatNumber(root.book.total)
-            }
-            Action {
-              visible: root.overview
-              text: root.loading ? "…" : "↻"
-              tooltipText: strings.t("refresh")
-              enabled: !statusJob.running
-              onClicked: { root.refresh(); root.checkDelivery() }
+              text: root.ratio
             }
             Action { text: "×"; tooltipText: strings.t("close"); onClicked: root.close() }
           }
