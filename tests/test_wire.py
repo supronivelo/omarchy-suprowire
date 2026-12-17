@@ -582,7 +582,7 @@ else:
     def test_desktop_send_distinguishes_preflight_refusals_from_uncertain_writes(self):
         errors = {20: "sender_unavailable", 21: "quota", 22: "read_only", 23: "permission",
                   24: "recipient", 25: "rejected", 26: "check_failed", 1: "uncertain",
-                  27: "uncertain", 0: "uncertain"}
+                  27: "receiver_upgrade", 28: "uncertain", 0: "uncertain"}
         self.fake(f"""
 if sys.argv[1:] == ['--version']:
     print("suprowire 1.7.0")

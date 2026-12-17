@@ -37,10 +37,10 @@ ROUTES = {
     "queue_ready", "desktop_ready", "monitor_unverified", "desktop_waiting",
     "desktop_blocked", "unverified",
 }
-# Only desktop send reserves these exit codes for failures before the write.
+# Only desktop send reserves these codes for definitive rejections.
 DESKTOP_REJECTIONS = {
     20: "sender_unavailable", 21: "quota", 22: "read_only", 23: "permission",
-    24: "recipient", 25: "rejected", 26: "check_failed",
+    24: "recipient", 25: "rejected", 26: "check_failed", 27: "receiver_upgrade",
 }
 
 

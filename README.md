@@ -83,7 +83,10 @@ another alert.
 4. Review the sender, recipient and content. Click **Send** or press
    **Ctrl + Enter**. Esc backs out and discards the draft. Closing the
    panel also discards a draft. Sending to an offline receiver queues
-   the message on your server.
+   the message on your server. To receive messages from another Cloud
+   workspace, update SuproWire on the receiving device to 2.3.1 or later
+   and let it connect once. If Cloud rejects a message because the receiver
+   needs an update, send it again after the device connects.
 5. The panel shows the latest confirmed receipt for your last send.
    Middle-click the bar icon to check again. If confirmation failed, retry
    the unchanged draft before closing the panel to reuse the same request ID.

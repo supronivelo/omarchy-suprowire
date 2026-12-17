@@ -133,7 +133,7 @@ function deliveryArgs(ref, mid, target) {
 // Keep a confirmed refusal when the draft closes before the response arrives.
 function failedReceipt(error) {
   const known = ["sender_unavailable", "quota", "read_only", "permission", "recipient",
-    "rejected", "check_failed", "version_check", "version_required", "sender", "ambiguous",
+    "rejected", "check_failed", "receiver_upgrade", "version_check", "version_required", "sender", "ambiguous",
     "screenshot", "message", "missing", "schema"]
   return known.includes(error) ? "error." + error : "uncertain"
 }

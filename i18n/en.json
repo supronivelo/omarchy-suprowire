@@ -81,6 +81,7 @@
   "error.read_only": "The organization is in read-only mode. Sending is unavailable.",
   "error.permission": "In Cloud, check the sender's permission to message your agents in other workspaces.",
   "error.rejected": "The client stopped the send. Check the sender and recipient.",
+  "error.receiver_upgrade": "Message not sent. Update and start SuproWire on the receiving device.",
   "error.check_failed": "The check before sending failed. Check your connection and refresh the list.",
   "error.version_check": "Could not verify the SuproWire client version. Check the installation and refresh the list.",
   "error.version_required": "Sending across workspaces requires SuproWire 1.7.0 or later.",
