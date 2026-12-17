@@ -602,8 +602,11 @@ def send(reference, target, key, screenshot=None):
         require(message.get("recipient") == target)
         author = message.get("sender")
         if remote:
-            require(result.get("source") == main["agent"] and own_remote(main, author)
-                    and namespace(author) == namespace(target) and author != target)
+            # New Cloud conversations use the selected main address. An
+            # earlier client or a retry can still return a private route.
+            require(result.get("source") == main["agent"] and (
+                author == main["agent"] or (own_remote(main, author)
+                and namespace(author) == namespace(target) and author != target)))
         else:
             require(author == main["agent"])
         preferences.remember(namespace(target), main["agent"] + "@" + main["pin"])

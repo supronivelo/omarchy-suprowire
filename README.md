@@ -103,8 +103,10 @@ for the source profile. You can leave workspace management off.
 Open the panel and search for `alice/shop/code`. Check that **Send from**
 shows `alice/work/code`. You can send text or a screen region without
 pairing a chat in `shop` on this computer. Opening the list creates no
-addresses. When you send, SuproWire uses a private address in `shop`
-to route replies to `alice/work/code`. Both chats stay connected.
+addresses. With direct delivery, the recipient sees `alice/work/code`.
+Replies go to that same chat. Both chats stay connected. Update the
+plugin before the SuproWire client with `omarchy plugin update supronivelo.suprowire`.
+The plugin also accepts receipts for older private return addresses.
 
 ## Agent activity
 

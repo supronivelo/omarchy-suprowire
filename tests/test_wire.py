@@ -714,13 +714,14 @@ else:
         key, mid = str(uuid4()), str(uuid4())
         generation = wire.sender(ME)["generation"]
         for source, author in [(ME, "alice/studio/reply"), ("alice/shop/other", "alice/studio/reply"),
-                               (ME, "bob/studio/reply"), (ME, ME), (ME, TARGET)]:
+                               (ME, "bob/studio/reply"), (ME, ME), (ME, TARGET),
+                               (ME, "alice/shop/other"), ("alice/shop/other", ME)]:
             result = dict(source=source, message=dict(sender=author, recipient=TARGET, id=mid))
             with (patch.object(wire, "desktop_supported", return_value=True), patch.object(sys, "stdin") as stdin,
                   patch("capture.screenshot_path", return_value=self.root / "image.png"),
                   patch.object(wire, "client", side_effect=[REMOTE, result]) as cli):
                 stdin.buffer = io.BytesIO()
-                if source == ME and author == "alice/studio/reply":
+                if source == ME and author in (ME, "alice/studio/reply"):
                     self.assertEqual(wire.send(self.ref, TARGET, key, "shot"), {"id": mid})
                 else:
                     with self.assertRaisesRegex(wire.WireError, "uncertain"):
