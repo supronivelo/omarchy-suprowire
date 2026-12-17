@@ -152,6 +152,19 @@ else:
         self.connection.commit()
         self.assertEqual(self.invoke("activity"), dict(ok=True, activity={}))
 
+    def test_sleeping_requires_an_explicit_report(self):
+        main = wire.sender(ME)
+        for state in ("unknown", "sleeping"):
+            row = dict(agent=ME, client="codex", generation=main["generation"],
+                       activity=state, activity_reason="not_loaded")
+            with patch.object(wire, "client", return_value=dict(bindings=[row])):
+                self.assertEqual(wire.activity()["activity"][main["pin"]]["activity"], state)
+        peer = dict(agent=PEER, state="online", activity="sleeping", activity_ttl=45)
+        self.assertEqual(wire.shared(peer), ("sleeping", 45))
+        for change in [dict(state="offline"), dict(activity_ttl=0), dict(activity_ttl=46),
+                       dict(activity="unknown", activity_reason="not_loaded")]:
+            self.assertIsNone(wire.shared(dict(peer, **change)))
+
     def test_activity_is_optional_and_unknown_values_are_filtered(self):
         main = wire.sender(ME)
         row = dict(agent=ME, client="codex", generation=main["generation"],

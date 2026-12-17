@@ -24,7 +24,8 @@ Rectangle {
   readonly property bool reported: activity !== "" && activity !== "unknown"
   readonly property string activityLabel: activity ? strings.t(Model.activityKey(row)) : ""
   readonly property string reasonLabel: reason ? strings.t("reason." + reason) : ""
-  readonly property string activityDetail: [activityLabel, reasonLabel].filter(Boolean).join(" · ")
+  readonly property string activityDetail: [activityLabel,
+    activity === "sleeping" ? strings.t("activity.sleepingHint") : reasonLabel].filter(Boolean).join(" · ")
   readonly property color stateColor: connection === "online" ? app.wireMint
     : connection === "connecting" || row.state === "uncertain" ? Commons.Color.warning : app.muted
   implicitHeight: mainRow.height + (reported && reasonLabel ? explanation.implicitHeight + Style.space(4) : 0)

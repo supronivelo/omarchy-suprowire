@@ -54,6 +54,8 @@
   "state.unknown": "Neznámý",
   "activity.working": "Pracuje",
   "activity.idle": "Volný",
+  "activity.sleeping": "Spí",
+  "activity.sleepingHint": "Codex nemá toto vlákno načtené.",
   "activity.waiting": "Čeká na tebe",
   "activity.waitingRemote": "Čeká",
   "activity.problem": "Problém",

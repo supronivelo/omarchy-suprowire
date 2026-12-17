@@ -54,6 +54,8 @@
   "state.unknown": "Unknown",
   "activity.working": "Working",
   "activity.idle": "Idle",
+  "activity.sleeping": "Sleeping",
+  "activity.sleepingHint": "Codex has not loaded this thread.",
   "activity.waiting": "Waiting for you",
   "activity.waitingRemote": "Waiting",
   "activity.problem": "Problem",

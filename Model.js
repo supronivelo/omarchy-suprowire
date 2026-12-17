@@ -61,7 +61,7 @@ function withActivity(row, byPin, until, now) {
 }
 
 function knownActivity(value) {
-  return ["working", "idle", "waiting", "problem"].includes(value)
+  return ["working", "idle", "sleeping", "waiting", "problem"].includes(value)
 }
 
 // A receiver connection and a running model are independent signals. A missing

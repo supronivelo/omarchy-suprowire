@@ -11,6 +11,7 @@ Rectangle {
   readonly property color ink: {
     // Theme warning colors can be too pale for small text on a light panel.
     const hue = activity === "working" ? app.wireBlue : activity === "idle" ? app.wireMint
+      : activity === "sleeping" ? (app.lightPanel ? "#6748ad" : "#c0adff")
       : activity === "waiting" ? Commons.Color.warning : Commons.Color.urgent
     if (!app.lightPanel) return hue
     return Qt.darker(hue, activity === "waiting" ? 1.65 : activity === "problem" ? 1.28 : 1.08)
@@ -43,6 +44,7 @@ Rectangle {
             switch (badge.activity) {
               case "working": return "M2 12h5l3-9 4 18 3-9h5"
               case "idle": return "M4 13l5 5L20 6"
+              case "sleeping": return "M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"
               case "waiting": return "M3 4h18v13H11l-5 4v-4H3z M12 8v2 M12 13v.1"
               default: return "M12 3L22 20H2z M12 9v4 M12 16.5v.1"
             }

@@ -120,6 +120,7 @@ A chat can have an active receiver and still have trouble processing messages.
 | --- | --- |
 | **Working** | The host reports work in progress. Claude can include background work. |
 | **Idle** | The host reports no active turn. |
+| **Sleeping** | The receiver is online. Codex has not loaded this thread. |
 | **Waiting for you** | A local host reports a request for input or approval. A remote agent shows **Waiting**. |
 | **Problem** | The host reported a failure or a local check found a delivery issue. Local details appear under the address. |
 | **Online** | The receiver is connected but no current activity is available. |
@@ -129,7 +130,9 @@ refresh is enabled. It keeps questions separate because an agent can ask
 a question and keep working. Older receivers and unsupported hosts still
 show the connection. Codex uses local thread status. On Linux, if the
 daemon has not loaded the thread, the client can check the latest turn
-status for a live Desktop writer. Claude Desktop requires the updated
+status for a live Desktop writer. **Sleeping** needs an explicit report from
+SuproWire 2.3.1 or later. A remote report also needs server support.
+A timeout or a missing report never means **Sleeping**. Claude Desktop requires the updated
 plugin. A stale local Claude report expires after 90 seconds. With
 SuproWire 2.2.0 or later, the background daemon can keep a Claude Code
 terminal address **Online** while the session is closed. Without a

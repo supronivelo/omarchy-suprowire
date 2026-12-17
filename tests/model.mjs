@@ -71,6 +71,26 @@ test("activity and reasons are separate from transport and readiness", () => {
   }
 })
 
+test("sleeping stays online, expires and gives way to idle without reconnecting", () => {
+  const local = {agent:"alice/shop/code", local:true, pin:"p", state:"online", route:"queue_ready"}
+  const asleep = model.withActivity(local, {p:{activity:"sleeping", activity_reason:"not_loaded"}})
+  assert.equal(model.status(asleep), "online")
+  assert.equal(model.activityKey(asleep), "activity.sleeping")
+  assert.equal(model.activityReason(asleep), "")
+  assert.equal(model.activity(model.withActivity(asleep, {p:{activity:"idle"}})), "idle")
+  for (const [lang, word] of [["en","Sleeping"], ["cs","Spí"]]) {
+    const labels = JSON.parse(read("i18n/" + lang + ".json"))
+    assert.equal(labels[model.activityKey(asleep)], word)
+    assert.match(labels["activity.sleepingHint"], /Codex/)
+  }
+  for (const flags of [{team:true}, {remote:true}]) {
+    const row = {...asleep, local:false, ...flags}
+    assert.equal(model.activity({...row, state:"offline"}), "")
+    assert.equal(model.activity(model.withActivity(row, {}, {[row.agent]:50}, 49)), "sleeping")
+    assert.equal(model.activity(model.withActivity(row, {}, {[row.agent]:50}, 50)), "unknown")
+  }
+})
+
 test("unknown activity never implies a free agent or a failed chat", () => {
   const row = {local:true, state:"online", route:"desktop_blocked"}
   for (const signal of [undefined, null, "unknown", "constructor", "<img src=x>", {}, ["idle"]]) {

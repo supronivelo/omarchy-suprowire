@@ -269,7 +269,7 @@ def binding(row):
     return dict(row, pin=pin)
 
 
-ACTIVITY = ("working", "idle", "waiting", "problem")
+ACTIVITY = ("working", "idle", "sleeping", "waiting", "problem")
 REASONS = ("thread_unavailable", "model_error", "host_unavailable", "approval", "input", "not_loaded")
 
 
