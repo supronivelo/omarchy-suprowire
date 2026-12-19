@@ -16,7 +16,8 @@ Rectangle {
   readonly property string client: row.client === "codex" ? "Codex" : row.client === "claude" ? "Claude Code" : ""
   readonly property string project: Model.clean(row.project)
   readonly property string kind: entry.kind
-  readonly property string detail: [client, project].filter(Boolean).join(" · ")
+  readonly property string computer: Model.clean(row.computer, 64)
+  readonly property string detail: [client, project, computer].filter(Boolean).join(" · ")
   readonly property string connection: Model.status(row)
   readonly property string diagnostic: Model.statusDetail(row)
   readonly property string nextStep: Model.nextStep(row)

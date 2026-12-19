@@ -232,14 +232,16 @@ class Integration(unittest.TestCase):
                 actual = listing["presence"].get("bob/team/remote")
                 if actual == expected or time.monotonic() >= deadline:
                     self.assertEqual(actual, expected)
-                    return
+                    return listing
                 time.sleep(0.1)
 
         wait_for("offline")
         with subprocess.Popen(["suprowire", "internal", "monitor"], cwd=self.root, env={**self.env, **remote},
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) as receiver:
             try:
-                wait_for("online")
+                # A teammate's chat says Claude Code, never which computer runs it.
+                labels = wait_for("online").get("labels", {})
+                self.assertEqual(labels.get("bob/team/remote"), {"client": "claude"})
             finally:
                 receiver.kill()
         wait_for("offline")

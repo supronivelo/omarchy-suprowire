@@ -300,10 +300,23 @@ def shared(row):
 
 
 class Contacts(dict):
-    """Optional reports are not part of the routing or presence maps."""
+    """Optional reports and labels are not part of the routing or presence maps."""
     def __init__(self):
         super().__init__()
         self.reports = {}
+        self.labels = {}
+
+
+def label(row, remote):
+    """Whether a contact is Codex or Claude. Only the owner's own remote
+    addresses name their computer."""
+    found = {}
+    if row.get("client") in ("codex", "claude"):
+        found["client"] = row["client"]
+    computer = row.get("computer")
+    if remote and isinstance(computer, str) and (computer := display_text(computer)[:64]):
+        found["computer"] = computer
+    return found
 
 
 def snapshot(origins=None, reports=None):
@@ -352,6 +365,10 @@ def snapshot(origins=None, reports=None):
         origin = row.get("creation_type")
         if origin in ("manual", "generated", "automatic"):
             item["creation_type"] = origin
+        # Only the owner's chats on other computers name their computer.
+        computer = row.get("computer")
+        if not local and isinstance(computer, str) and (computer := display_text(computer)[:64]):
+            item["computer"] = computer
         # SuproWire 3.0.0 omits activity_ttl here. Without a lifetime the row
         # shows only its state, unless a contact lookup reports the activity.
         if not local and reports is not None and (report := shared(row)):
@@ -412,6 +429,7 @@ def checked_contacts(main, identity, *, remote=False):
         # Older servers return only the address. Missing presence never blocks a send.
         presence = state if state in ("online", "offline") else None
         report = shared(row)
+        found = label(row, remote)
         if target in result:
             # Keep one verified route. Conflicting observations are unknown,
             # even if a third copy repeats the original state.
@@ -419,10 +437,14 @@ def checked_contacts(main, identity, *, remote=False):
                 result[target] = None
             if result.reports.get(target) != report:
                 result.reports.pop(target, None)
+            if result.labels.get(target) != found:
+                result.labels.pop(target, None)
             continue
         result[target] = presence
         if report:
             result.reports[target] = report
+        if found:
+            result.labels[target] = found
     return result
 
 
@@ -430,7 +452,7 @@ def directory():
     """Fetch one verified directory for both the tooltip and the panel."""
     origins = {}
     started = time.monotonic()
-    reports = {}
+    reports, labels = {}, {}
     summary, mains = snapshot(origins, reports)
     senders = [mains[row["agent"]] for row in summary["agents"] if row["sender"]]
     routes, remote, presence, remembered = {}, {}, {}, {}
@@ -465,10 +487,14 @@ def directory():
             return
         remaining -= size
         table[ref] = targets
-        details = getattr(found if original is None else original, "reports", {})
+        source = found if original is None else original
+        details = getattr(source, "reports", {})
+        names = getattr(source, "labels", {})
         for target in added:
             if target in details:
                 reports.setdefault(target, details[target])
+            if target in names:
+                labels.setdefault(target, names[target])
         presence.update(added)
         remembered.update(saved)
 
@@ -546,6 +572,10 @@ def directory():
     if len(json.dumps(folded, separators=(",", ":"))) <= remaining:
         result["folded"] = folded
         remaining -= len(json.dumps(folded, separators=(",", ":")))
+    # Labels only decorate listed contacts. Drop them all rather than some.
+    if labels and (size := len(json.dumps(dict(labels=labels), separators=(",", ":")))) <= remaining:
+        result["labels"] = labels
+        remaining -= size
     # Discount the entire lookup duration. Activity is disposable and must
     # never take space away from valid recipients, preferences or routes.
     elapsed = time.monotonic() - started

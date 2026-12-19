@@ -143,7 +143,7 @@ function failedReceipt(error) {
 function readDirectory(data) {
   if (!data.ok || !Array.isArray(data.agents)) return directory([])
   const agents = data.agents.filter(function(row) { return row && address(row.agent) })
-  return directory(agents, data.routes, data.presence, data.remote, data.activities)
+  return directory(agents, data.routes, data.presence, data.remote, data.activities, data.labels)
 }
 
 // A direct contact can be another address of the same owner. Only compare
@@ -156,7 +156,7 @@ function agentKind(entry) {
 }
 
 // Presence describes an existing contact. It can never create a route.
-function directory(agents, routes, presence, remote, activities) {
+function directory(agents, routes, presence, remote, activities, labels) {
   const groups = []
   const byNamespace = Object.create(null)
   const entries = Object.create(null)
@@ -198,9 +198,14 @@ function directory(agents, routes, presence, remote, activities) {
   }
   function link(row, target, across) {
     const state = presence && presence[target]
+    // Whether a contact is Codex or Claude. Only own remote addresses name a computer.
+    const found = labels && Object.prototype.hasOwnProperty.call(labels, target) ? labels[target] : null
+    const extra = {}
+    if (found && (found.client === "codex" || found.client === "claude")) extra.client = found.client
+    if (found && across && clean(found.computer, 64)) extra.computer = clean(found.computer, 64)
     // Preserve the richer status of our own receiver when it is also a contact.
-    const entry = entries[target] || add({agent:target, team:!across, remote:across,
-      state:state === "online" || state === "offline" ? state : "unknown"})
+    const entry = entries[target] || add(Object.assign({agent:target, team:!across, remote:across,
+      state:state === "online" || state === "offline" ? state : "unknown"}, extra))
     if (across) {
       if (entry.row.creation_type === "automatic") return
       if (entry.sources.length && namespaceOf(entry.sources[0]) === entry.ns) return

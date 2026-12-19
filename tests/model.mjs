@@ -180,6 +180,21 @@ test("shared activity decorates existing online contacts and never overrides a l
   assert.equal(model.activity(old.entries[mac.agent].row), "unknown")
 })
 
+test("contacts show their client and only own remote addresses their computer", () => {
+  const lab = "alice/lab/code"
+  const routes = {[ref(code)]:[peer]}
+  const labels = {[peer]:{client:"claude", computer:"Bob's PC"}, [lab]:{client:"codex", computer:"Studio\u202e<Mac>"}}
+  const book = model.readDirectory({ok:true, agents:[code], routes, presence:{[peer]:"online", [lab]:"offline"},
+    remote:{[ref(code)]:[lab]}, labels})
+  assert.equal(book.entries[peer].row.client, "claude")
+  assert.equal("computer" in book.entries[peer].row, false)
+  assert.equal(book.entries[lab].row.client, "codex")
+  assert.equal(book.entries[lab].row.computer, "StudioMac")
+  const odd = model.readDirectory({ok:true, agents:[code], routes, presence:{[peer]:"online"},
+    labels:{[peer]:{client:"<b>"}}})
+  assert.equal("client" in odd.entries[peer].row, false)
+})
+
 test("remote waiting is neutral and activity details stay local", () => {
   const sample = {state:"online", activity:"waiting", activity_reason:"approval"}
   const localKey = model.activityKey({...sample, local:true})

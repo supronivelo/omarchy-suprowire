@@ -219,6 +219,22 @@ print("suprowire {version}")
         self.assertEqual(data["activities"], {other["agent"]: "working"})
         self.assertEqual(set(data["validForMs"]), {other["agent"]})
 
+    def test_contacts_name_their_client_and_own_remote_computers_only(self):
+        local = dict(agent=ME, client="codex", project="demo", current=False, state="online")
+        peer = dict(agent=PEER, state="online", client="claude", computer="Bob's PC")
+        other = dict(agent="bob/shop/qa", state="online", client="codex")
+        odd = dict(agent="bob/shop/odd", state="online", client="<b>")
+        remote = dict(agent=TARGET, state="offline", client="codex", computer=" Studio\n\u202eMac ")
+        with (patch.object(wire, "client", side_effect=[
+                overview(local),
+                dict(IDENTITY, contacts=[peer, other, dict(other, client="claude"), odd]),
+                dict(REMOTE, contacts=[remote])]),
+              patch.object(wire, "binary")):
+            data = wire.directory()
+        self.assertEqual(data["labels"], {PEER: {"client": "claude"},
+                                          TARGET: {"client": "codex", "computer": "Studio Mac"}})
+        self.assertNotIn("Bob's PC", str(data))
+
     def test_directory_checks_presence_scope_lifetime_and_excludes_private_details(self):
         # SuproWire 3.0.0 lists activity for a chat on another computer without its lifetime.
         mac = dict(agent="alice/shop/mac", state="online", client="codex", activity="working")
@@ -245,7 +261,8 @@ print("suprowire {version}")
         local = dict(agent=ME, state="ready", current=False, workspace="shop", client="codex",
                      project="<img src=x>\u202e", thread="codex://threads/secret", previews=True,
                      activity_sharing="owner", server_admin=True, visibility="shared")
-        remote = dict(agent="alice/shop/review", client="claude", state="offline", visibility="Private")
+        remote = dict(agent="alice/shop/review", client="claude", state="offline", visibility="Private",
+                      computer=" Studio\n\u202eMac ")
         payload = overview(local, remote, unavailable_accounts=1, update=dict(status="available"))
         self.fake(f"assert sys.argv[1:] == ['status', '--json']; print({json.dumps(payload)!r})")
         result = self.invoke("status")
@@ -257,6 +274,8 @@ print("suprowire {version}")
         self.assertEqual(here["pin"], self.ref.split("@")[1])
         self.assertFalse(there["local"] or there["sender"])
         self.assertNotIn("visibility", there)
+        self.assertEqual((there["client"], there["computer"]), ("claude", "Studio Mac"))
+        self.assertNotIn("computer", here)
         for private in ("secret", "thread", "sharing", "admin", "previews", "update"):
             self.assertNotIn(private, str(result))
         self.assertNotIn(str(self.root), str(result))
