@@ -7,44 +7,54 @@ const read = file => readFileSync(new URL("../" + file, import.meta.url), "utf8"
 const model = vm.createContext({})
 vm.runInContext(read("Model.js"), model)
 
-test("online includes verified, unverified and replies-only connections", () => {
-  for (const route of ["queue_ready", "desktop_ready"]) {
-    const row = {local:true, state:"online", route}
-    assert.equal(model.status(row), "online")
-    assert.equal(model.statusDetail(row), "ready")
-    assert.equal(model.status({state:"paused", route}), "paused")
+test("the five status states keep their meaning and only ready or online count as connected", () => {
+  const labels = lang => JSON.parse(read("i18n/" + lang + ".json"))
+  for (const state of ["ready", "online", "offline", "paused", "needs_action"]) {
+    for (const row of [{local:true, state}, {local:false, state}]) {
+      assert.equal(model.status(row), state)
+      assert.equal(model.statusDetail(row), state)
+      assert.equal(model.connected(row), state === "ready" || state === "online")
+      assert.equal(model.ready(row), state === "ready")
+    }
+    for (const lang of ["en", "cs"]) {
+      assert.ok(labels(lang)["state." + state])
+      assert.ok(labels(lang)["detail." + state])
+    }
   }
-  for (const route of ["monitor_unverified", "queue_unverified", "unverified"]) {
-    const row = {local:true, state:"online", route}
-    assert.equal(model.status(row), "online")
-    assert.equal(model.statusDetail(row), "unverified")
+  assert.deepEqual(["ready", "online", "offline", "paused", "needs_action"].map(s => labels("en")["state." + s]),
+    ["Ready", "Online", "Offline", "Paused", "Needs action"])
+  assert.equal(labels("cs")["state.ready"], "Připraveno")
+  // A contact reports only whether its receiver is connected to the server.
+  for (const flags of [{team:true}, {remote:true}]) {
+    for (const state of ["online", "offline"]) assert.equal(model.statusDetail({...flags, state}), "")
+    assert.equal(model.statusDetail({...flags, state:"unknown"}), "unavailable")
   }
-  const blocked = {local:true, state:"online", route:"desktop_blocked"}
-  assert.equal(model.status(blocked), "online")
-  assert.equal(model.statusDetail(blocked), "desktop_blocked")
-  assert.equal(model.statusDetail({...blocked, activity:"idle"}), "")
-  assert.match(read("AgentRow.qml"), /visible: item\.diagnostic === "desktop_blocked"/)
-  assert.equal(model.statusDetail({local:false, state:"online"}), "")
-  assert.equal(model.status({state:"replies_only"}), "online")
-  assert.equal(model.statusDetail({state:"replies_only"}), "replies_only")
-  assert.equal(model.connected({state:"replies_only"}), true)
 })
 
-test("simplified labels retain diagnostic details and never echo untrusted state", () => {
-  for (const state of ["off", "disabled", "registered", "missing_codex", "codex_unavailable", "offline"]) {
-    assert.equal(model.status({state}), "offline")
-    assert.equal(model.statusDetail({state}), state === "offline" ? "" : state)
-  }
-  for (const state of ["connecting", "reconnecting", "waiting"]) {
-    assert.equal(model.status({state}), "connecting")
-    assert.equal(model.statusDetail({state}), state === "connecting" ? "" : state)
-  }
-  assert.equal(model.status({state:"uncertain"}), "unknown")
-  assert.equal(model.statusDetail({state:"uncertain"}), "uncertain")
-  for (const state of [null, "<img src=x>", "constructor", "__proto__"]) {
+test("receiver details and untrusted states are unknown, never connected", () => {
+  for (const state of [null, "<img src=x>", "constructor", "__proto__", "waiting", "connecting",
+    "registered", "disabled", "replies_only", "desktop_blocked", "uncertain"]) {
     assert.equal(model.status({state}), "unknown")
     assert.equal(model.statusDetail({state}), "")
+    assert.equal(model.connected({state}), false)
+    assert.equal(model.activity({state, activity:"working"}), "")
   }
+})
+
+test("the next step from status is plain, bounded and shown for needs action", () => {
+  const step = "Claude declined the prompt. Resume this Code session or reload the plugin."
+  assert.equal(model.nextStep({local:true, state:"needs_action", next_step:step}), step)
+  assert.equal(model.nextStep({state:"needs_action", next_step:"<b>x</b>\u202e\n"}), "bx/b")
+  assert.equal(model.nextStep({state:"needs_action", next_step:"x".repeat(500)}).length, 400)
+  for (const row of [{state:"ready"}, {state:"needs_action", next_step:["x"]},
+    {team:true, state:"online", next_step:step}, {remote:true, state:"online", next_step:step}])
+    assert.equal(model.nextStep(row), "")
+  const view = read("AgentRow.qml")
+  assert.match(view, /explanationText: blocked \? nextStep : reported \? reasonLabel : ""/)
+  assert.match(view, /readonly property bool blocked: connection === "needs_action"/)
+  assert.match(view, /item\.nextStep && !item\.blocked \? "\\n" \+ item\.nextStep/)
+  assert.equal(model.visibility({visibility:"shared"}), "shared")
+  assert.equal(model.visibility({visibility:"Shared"}), "")
 })
 
 test("activity and reasons are separate from transport and readiness", () => {
@@ -52,18 +62,18 @@ test("activity and reasons are separate from transport and readiness", () => {
   for (const [signal, reason] of [["working", ""], ["idle", ""], ["waiting", "input"],
     ["waiting", "approval"], ["problem", "thread_unavailable"], ["problem", "model_error"],
     ["problem", "host_unavailable"], ["unknown", "not_loaded"]]) {
-    const row = {local:true, state:"online", route:"queue_ready", activity:signal, activity_reason:reason}
+    const row = {local:true, state:"ready", activity:signal, activity_reason:reason}
     assert.equal(activity(row), signal)
     assert.equal(activityReason(row), reason)
-    assert.equal(status(row), "online")
-    assert.equal(statusDetail(row), ["thread_unavailable", "host_unavailable"].includes(reason) ? "" : "ready")
+    assert.equal(status(row), "ready")
+    assert.equal(statusDetail(row), "ready")
     for (const lang of ["en", "cs"]) {
       const labels = JSON.parse(read("i18n/" + lang + ".json"))
       assert.ok(labels["activity." + signal])
       if (reason) assert.ok(labels["reason." + reason])
     }
   }
-  for (const state of ["paused", "registered", "off", "offline", "connecting", "waiting", "missing_codex", "unknown"]) {
+  for (const state of ["paused", "offline", "needs_action", "unknown"]) {
     const row = {local:true, state, activity:"problem", activity_reason:"thread_unavailable"}
     assert.equal(activity(row), "")
     assert.equal(activityReason(row), "")
@@ -71,8 +81,8 @@ test("activity and reasons are separate from transport and readiness", () => {
   }
 })
 
-test("sleeping stays online, expires and gives way to idle without reconnecting", () => {
-  const local = {agent:"alice/shop/code", local:true, pin:"p", state:"online", route:"queue_ready"}
+test("sleeping keeps the connection, expires and gives way to idle without reconnecting", () => {
+  const local = {agent:"alice/shop/code", local:true, pin:"p", state:"online"}
   const asleep = model.withActivity(local, {p:{activity:"sleeping", activity_reason:"not_loaded"}})
   assert.equal(model.status(asleep), "online")
   assert.equal(model.activityKey(asleep), "activity.sleeping")
@@ -92,12 +102,12 @@ test("sleeping stays online, expires and gives way to idle without reconnecting"
 })
 
 test("unknown activity never implies a free agent or a failed chat", () => {
-  const row = {local:true, state:"online", route:"desktop_blocked"}
+  const row = {local:true, state:"online"}
   for (const signal of [undefined, null, "unknown", "constructor", "<img src=x>", {}, ["idle"]]) {
     const sample = {...row, activity:signal, activity_reason:"model_error"}
     assert.equal(model.activity(sample), "unknown")
     assert.equal(model.activityReason(sample), "")
-    assert.equal(model.statusDetail(sample), "desktop_blocked")
+    assert.equal(model.statusDetail(sample), "online")
   }
   for (const [activity, activity_reason] of [["problem", "approval"], ["working", "model_error"],
     ["waiting", "thread_unavailable"], ["idle", "input"], ["problem", "__proto__"], ["waiting", null]]) {
@@ -139,7 +149,7 @@ test("ordinary contacts cannot address themselves or cross namespaces", () => {
   assert.match(model.requestId(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
 })
 
-const local = agent => ({ agent, sender:true, local:true, pin:"a".repeat(64), state:"online", route:"queue_ready" })
+const local = agent => ({ agent, sender:true, local:true, pin:"a".repeat(64), state:"ready" })
 const code = local("alice/shop/code")
 const qa = local("alice/shop/qa")
 const peer = "bob/shop/api"
@@ -220,7 +230,7 @@ test("the panel and tooltip share the directory while the tooltip also counts th
 })
 
 test("a local receiver need not be a sender and a listed address need not be local", () => {
-  const reply = {...qa, sender:false, state:"replies_only", creation_type:"automatic"}
+  const reply = {...qa, sender:false, state:"online", creation_type:"automatic"}
   const elsewhere = {agent:"alice/shop/mac", local:false, state:"online"}
   const target = "alice/lab/home"
   const book = model.readDirectory({
@@ -252,7 +262,7 @@ test("icons distinguish this computer, other addresses of the same owner and tea
 
 test("each namespace groups addresses by role, with automatic origins counted only once", () => {
   const mac = "alice/shop/mac"
-  const reply = {...local("alice/shop/return"), creation_type:"automatic", state:"replies_only", sender:false}
+  const reply = {...local("alice/shop/return"), creation_type:"automatic", state:"online", sender:false}
   const book = model.directory([reply, code, qa], {[ref(code)]:[peer, mac, qa.agent, reply.agent]},
     {[peer]:"online", [mac]:"offline"})
   const rows = model.listing(book.groups, "", {})
@@ -317,7 +327,7 @@ test("the widget uses one directory even when closed and translates both tooltip
   assert.match(widget, /^\s*text: root\.ratio$/m)
   assert.doesNotMatch(widget, /↻/)
   assert.match(widget, /Qt\.MiddleButton.*root\.refresh\(\).*root\.checkDelivery\(\)/)
-  assert.match(widget, /tooltipText: .*root\.ratio.*\n\s*\.arg\(.*root\.localRatio/)
+  assert.match(widget, /strings\.t\("tooltip"\)\.arg\(.*root\.ratio.*\n\s*\.arg\(.*root\.localRatio/)
   for (const lang of ["en", "cs"]) {
     const {tooltip} = JSON.parse(read("i18n/" + lang + ".json"))
     assert.deepEqual(tooltip.match(/%\d/g).sort(), ["%1", "%2"])
@@ -326,18 +336,18 @@ test("the widget uses one directory even when closed and translates both tooltip
 
 test("a local question check cannot start a directory refresh or a second notification", () => {
   const widget = read("BarWidget.qml")
-  const queue = read("Attention.qml")
+  const queue = read("Questions.qml")
   const {defaults} = JSON.parse(read("manifest.json")).barWidget
   assert.equal(defaults.attentionSeconds, 10)
   assert.equal(defaults.refreshSeconds, 60)
-  assert.match(widget, /visible: !root\.locked && attention\.count > 0/)
-  assert.match(widget, /text: I18n\.formatNumber\(attention\.count\)/)
-  assert.match(widget, /active: .*attention\.unavailable/)
-  assert.ok(widget.indexOf("Attention {") < widget.indexOf("Directory {"))
-  assert.match(widget, /attention\.lock\(\)/)
+  assert.match(widget, /visible: !root\.locked && !root\.updateRequired && questions\.count > 0/)
+  assert.match(widget, /text: I18n\.formatNumber\(questions\.count\)/)
+  assert.match(widget, /\|\| questions\.unavailable\)/)
+  assert.ok(widget.indexOf("Questions {") < widget.indexOf("Directory {"))
+  assert.match(widget, /questions\.lock\(\)/)
   assert.match(queue, /running: !queue\.app\.locked && queue\.period > 0/)
-  assert.match(queue, /listJob\.start\(\["attention", showing \? "list" : "count"\]\)/)
-  assert.match(queue, /openJob\.start\(\["attention", "open", id\]\)/)
+  assert.match(queue, /listJob\.start\(\["questions", showing \? "list" : "count"\]\)/)
+  assert.match(queue, /openJob\.start\(\["questions", "open", id\]\)/)
   assert.match(queue, /if \(!queue\.showing \|\| epoch !== queue\.epoch\) return/)
   assert.match(queue, /queue\.manualId = questionId/)
   assert.doesNotMatch(queue, /notify-send|app\.refresh|"directory"|openUrlExternally|execDetached|"resolve"/i)
@@ -345,7 +355,7 @@ test("a local question check cannot start a directory refresh or a second notifi
 
 test("a Cloud contact appears beside collapsed automatic addresses and needs no pairing", () => {
   const target = "alice/lab/code"
-  const reply = {agent:"alice/lab/code-1234567890", creation_type:"automatic", state:"replies_only"}
+  const reply = {agent:"alice/lab/code-1234567890", creation_type:"automatic", state:"online"}
   const agents = [code, qa, reply]
   const remote = {[ref(code)]:[target, target, reply.agent], [ref(qa)]:[target]}
   const book = model.directory(agents, {}, {[target]:"online"}, remote)
@@ -469,10 +479,8 @@ test("last valid pairing then preferred ready sender, ties require a choice", ()
   assert.equal(model.suggest(list, both, "stale", ""), "")
   assert.equal(model.suggest(list, [qa.agent], ref(code), code.agent), qa.agent)
   assert.equal(model.suggest(list, [], ref(code), code.agent), "")
-  const waiting = {...code, state:"waiting"}
-  assert.equal(model.suggest([waiting, qa], both, "", code.agent), qa.agent)
-  const unverified = {...code, route:"unverified"}
-  assert.equal(model.suggest([unverified, qa], both, "", code.agent), qa.agent)
+  for (const state of ["online", "offline", "paused", "needs_action"])
+    assert.equal(model.suggest([{...code, state}, qa], both, "", code.agent), qa.agent)
 })
 
 test("search reveals collapsed groups and setup is offered only without a sender", () => {
@@ -498,8 +506,8 @@ test("the directory shows the full address even with a single owner and repeated
 
 test("only automatic origins fold by default, independently per namespace, and search reveals them", () => {
   const hidden = {agent:"alice/shop/renamed", creation_type:"automatic", state:"online"}
-  const other = {agent:"alice/renamed", creation_type:"automatic", state:"replies_only"}
-  const named = {agent:"alice/shop/codex-0123456789", creation_type:"generated", state:"replies_only"}
+  const other = {agent:"alice/renamed", creation_type:"automatic", state:"online"}
+  const named = {agent:"alice/shop/codex-0123456789", creation_type:"generated", state:"online"}
   const book = model.directory([hidden, named, {...code, creation_type:"manual"}, other], {[ref(code)]:[hidden.agent]})
   const rows = model.listing(book.groups, "", {})
   assert.deepEqual(addresses(rows), [code.agent, named.agent])
@@ -528,7 +536,7 @@ test("untrusted text is plain and never enters a shared tooltip", () => {
   assert.equal(model.clean("<img src=x>\u202e"), "img src=x")
   assert.match(read("Plain.qml"), /textFormat: Text.PlainText/)
   assert.match(read("Composer.qml"), /textFormat: TextEdit.PlainText/)
-  for (const file of ["ActivityBadge.qml","AgentRow.qml","Attention.qml","BarWidget.qml","Composer.qml","Directory.qml","Pairing.qml"])
+  for (const file of ["ActivityBadge.qml","AgentRow.qml","Questions.qml","BarWidget.qml","Composer.qml","Directory.qml","Pairing.qml"])
     for (const line of read(file).split("\n").filter(l => l.includes("tooltipText:")))
       assert.doesNotMatch(line,/\.agent|\.project|\.question|\.message|\.recipient|\.lastTarget|\.sender\b/)
 })
@@ -541,7 +549,7 @@ test("translation catalogs have identical keys", () => {
 test("a refusal while the panel is closed keeps its localized reason", () => {
   const labels = JSON.parse(read("i18n/en.json"))
   for (const code of ["sender_unavailable", "quota", "read_only", "permission", "recipient",
-                      "rejected", "check_failed", "receiver_upgrade", "version_check", "version_required"]) {
+                      "rejected", "check_failed", "receiver_upgrade", "version_check", "update_required"]) {
     const key = model.failedReceipt(code)
     assert.equal(key, "error." + code)
     assert.ok(labels[key])
@@ -551,11 +559,53 @@ test("a refusal while the panel is closed keeps its localized reason", () => {
   assert.match(read("BarWidget.qml"), /root\.receipt = Model\.failedReceipt\(data\.error\)/)
 })
 
-test("unsupported activity stops the five-second timer until the next panel session", () => {
+test("a client older than 3.0 leaves only the update prompt and stops every poll", () => {
   const widget = read("BarWidget.qml")
-  assert.match(widget, /onObservingChanged: \{[^}]*activityUnsupported = false/)
-  assert.match(widget, /running: root\.observing && root\.period > 0 && !root\.activityUnsupported\s+interval: 5000/)
-  assert.match(widget, /root\.activityUnsupported = data\.error === "activity_unsupported"/)
+  const queue = read("Questions.qml")
+  assert.equal(JSON.parse(read("i18n/en.json"))["error.update_required"], "Update SuproWire to 3.0.")
+  assert.match(JSON.parse(read("i18n/cs.json"))["error.update_required"], /SuproWire.*3\.0/)
+  assert.match(widget, /observing: opened && overview && !locked && !updateRequired/)
+  assert.match(widget, /running: root\.observing && root\.period > 0\s+interval: 5000/)
+  assert.match(widget, /if \(root\.updateRequired\) return strings\.t\("error\.update_required"\)\s+if \(!root\.loaded\)/)
+  assert.match(widget, /id: directory\s+visible: root\.overview && !root\.updateRequired/)
+  assert.match(widget, /visible: root\.overview && root\.receipt !== "" && !root\.updateRequired/)
+  assert.match(widget, /visible: root\.overview && root\.loaded && !root\.problem && !root\.updateRequired/)
+  assert.match(widget, /tooltipText: root\.updateRequired \? "SuproWire\\n" \+ strings\.t\("error\.update_required"\)/)
+  assert.match(widget, /root\.checks < 15 && !root\.updateRequired/)
+  assert.match(widget, /active: !root\.locked && \(root\.updateRequired \|\|/)
+  assert.match(queue, /showing: app\.opened && app\.overview && !app\.locked && !app\.updateRequired/)
+  assert.match(queue, /running: !queue\.app\.locked && queue\.period > 0 && !queue\.app\.updateRequired/)
+  // Every request reports an older client in the same way, and only a success clears it.
+  assert.match(widget, /if \(data\.error === "update_required"\) updateRequired = true\s+else if \(data\.ok\) updateRequired = false/)
+  assert.equal(widget.match(/root\.noticeClient\(data\)/g).length, 4)
+  assert.equal(queue.match(/queue\.app\.noticeClient\(data\)/g).length, 2)
+  assert.doesNotMatch(widget + queue, /activityUnsupported|activity_unsupported|Attention/)
+})
+
+test("the pairing guide connects a chat in a named workspace", () => {
+  assert.equal(model.setupCommand("shop"), "suprowire connect --workspace shop")
+  assert.equal(model.setupCommand("default"), "suprowire connect --workspace default")
+  for (const ns of ["", "Shop", "shop; rm -rf", "-w", "a".repeat(33), null, undefined])
+    assert.equal(model.setupCommand(ns), "")
+  const guide = read("Pairing.qml")
+  assert.match(guide, /text: Model\.setupCommand\(guide\.app\.pairing\)/)
+  assert.doesNotMatch(guide, /--namespace/)
+})
+
+test("visible texts use the 3.0 vocabulary", () => {
+  for (const lang of ["en", "cs"]) {
+    const text = Object.values(JSON.parse(read("i18n/" + lang + ".json"))).join("\n")
+    assert.doesNotMatch(text, /namespace|attention|decision|device|zařízení|rozhodnutí/i)
+  }
+  const en = JSON.parse(read("i18n/en.json"))
+  const cs = JSON.parse(read("i18n/cs.json"))
+  assert.deepEqual([en["visibility.shared"], en["visibility.private"]], ["Shared", "Private"])
+  assert.deepEqual([cs["visibility.shared"], cs["visibility.private"]], ["Sdílená", "Soukromá"])
+  assert.match(en.pending, /^Questions · %1$/)
+  assert.match(cs.pending, /^Otázky · %1$/)
+  assert.match(en.pair, /setup prompt/)
+  assert.match(en.setupIntro, /workspace/)
+  assert.match(en["group.other"], /computers/)
 })
 
 test("remote activity expires while the directory remains open, even on a manual refresh schedule", () => {

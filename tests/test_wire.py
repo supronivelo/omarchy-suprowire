@@ -22,6 +22,16 @@ PEER = "bob/shop/api"
 IDENTITY = dict(agent=ME, namespace="shop", agent_id=11, namespace_id=22, contacts=[dict(agent=PEER)])
 TARGET = "alice/studio/code"
 REMOTE = dict(IDENTITY, contacts=[dict(agent=TARGET, state="online")], truncated=False)
+VERSION = """
+if sys.argv[1:] == ["--version"]:
+    print("suprowire {}")
+    sys.exit(0)
+"""
+
+
+def overview(*chats, **extra):
+    """The status --json format of SuproWire 3.0."""
+    return dict(schema=3, chats=list(chats), **extra)
 
 
 class WireTest(unittest.TestCase):
@@ -35,7 +45,7 @@ class WireTest(unittest.TestCase):
         self.connection = sqlite3.connect(wire.database())
         self.addCleanup(self.connection.close)
         self.connection.executescript("""
-            PRAGMA user_version=6;
+            PRAGMA user_version=8;
             CREATE TABLE bindings(agent, host, namespace, agent_id, namespace_id,
                                   profile, generation, session, state, origin);
             CREATE TABLE accounts(namespace, origin);
@@ -48,9 +58,11 @@ class WireTest(unittest.TestCase):
         self.connection.commit()
         self.ref = ME + "@" + wire.sender(ME)["pin"]
 
-    def fake(self, script):
+    def fake(self, script, version="3.0.0"):
+        """Every request first checks the client release. Answer it unless version is None."""
         path = self.root / "suprowire"
-        path.write_text(f"#!{sys.executable}\nimport sys\n{script}\n")
+        prelude = VERSION.format(version) if version else ""
+        path.write_text(f"#!{sys.executable}\nimport sys\n{prelude}{script}\n")
         path.chmod(0o700)
 
     def invoke(self, *args, body=b""):
@@ -59,7 +71,7 @@ class WireTest(unittest.TestCase):
         self.assertEqual(proc.stderr, b"")
         return json.loads(proc.stdout)
 
-    def test_attention_only_reads_local_questions_and_closes_to_a_count(self):
+    def test_questions_only_reads_local_questions_and_closes_to_a_count(self):
         first = dict(id=str(uuid4()), agent=ME, client="codex", project="demo",
                      question="Can we ship if latency < 5 ms?", created_at=1797429470000)
         second = dict(id=str(uuid4()), agent="alice/review", client="claude", project="docs",
@@ -67,68 +79,76 @@ class WireTest(unittest.TestCase):
         rows = [dict(second, project="/private/repos/docs", question=" Show \n<b>literal</b>?\u202e",
                      link="https://private.test", session="private-id", command="sh"), first]
         self.fake(f"""
-if sys.argv[1:] == ["--version"]:
-    print("suprowire 2.1.0")
-else:
-    assert sys.argv[1:] == ["attention", "list"]
-    print({json.dumps(dict(questions=rows))!r})
+assert sys.argv[1:] == ["questions", "list"]
+print({json.dumps(dict(questions=rows))!r})
 """)
         # A local read works even if the directory database is absent or unreadable.
         self.connection.execute("PRAGMA user_version=9")
-        self.assertEqual(self.invoke("attention", "count"), dict(ok=True, count=2, questions=[]))
-        self.assertEqual(self.invoke("attention", "list"), dict(ok=True, count=2, questions=[first, second]))
+        self.assertEqual(self.invoke("questions", "count"), dict(ok=True, count=2, questions=[]))
+        self.assertEqual(self.invoke("questions", "list"), dict(ok=True, count=2, questions=[first, second]))
 
-    def test_attention_without_supported_cli_is_quiet_only_on_known_older_versions(self):
-        for version in ("1.7.0", "2.0.1"):
-            self.fake(f'assert sys.argv[1:] == ["--version"]; print("suprowire {version}")')
-            self.assertEqual(self.invoke("attention", "list"), dict(ok=True, count=0, questions=[]))
-        for version in ("2.1.0", "2.2.0", "unexpected"):
-            self.fake(f'assert sys.argv[1:] == ["--version"]; print("suprowire {version}")')
-            self.assertEqual(self.invoke("attention", "count"), dict(ok=False, error="failed"))
+    def test_older_client_only_gets_a_version_query_and_the_update_prompt(self):
+        log = self.root / "calls"
+        qid = str(uuid4())
+        requests = [("status",), ("directory",), ("activity",), ("questions", "list"), ("questions", "count"),
+                    ("questions", "open", qid), ("contacts", self.ref), ("delivery", self.ref, qid),
+                    ("delivery", self.ref, qid, TARGET), ("send", self.ref, PEER, qid)]
+        for version in ("2.4.2", "2.4.0", "1.7.0", "3.0.0-rc.1", "0.9.0"):
+            with self.subTest(version=version):
+                log.write_text("")
+                self.fake(f"""
+with open({str(log)!r}, "a") as calls:
+    calls.write(" ".join(sys.argv[1:]) + "\\n")
+assert sys.argv[1:] == ["--version"]
+print("suprowire {version}")
+""", version=None)
+                for args in requests:
+                    self.assertEqual(self.invoke(*args, body=b"draft"), dict(ok=False, error="update_required"))
+                self.assertEqual(log.read_text().splitlines(), ["--version"] * len(requests))
 
-    def test_attention_detects_upgrade_and_uses_one_process_per_successful_poll(self):
-        question = dict(id=str(uuid4()), agent=ME, client="codex", project="demo",
-                        question="Continue?", created_at=1797429470000)
-        active = json.dumps(dict(questions=[question])).encode()
-        results = [wire.WireError("failed"), b"suprowire 2.0.1", active, active]
-        with patch.object(wire, "output", side_effect=results) as run:
-            self.assertEqual(wire.attention(False), dict(count=0, questions=[]))
-            self.assertEqual(wire.attention(False), dict(count=1, questions=[]))
-            self.assertEqual(wire.attention(True), dict(count=1, questions=[question]))
-        listing = ("attention", "list")
-        self.assertEqual([call.args for call in run.call_args_list], [listing, ("--version",), listing, listing])
+    def test_release_check_accepts_only_3_0_or_later(self):
+        for version, expected in [("3.0.0", True), ("3.0.1", True), ("3.1.0-beta.1", True), ("4.0.0", True),
+                                  ("3.0.0-rc.1", False), ("2.4.2", False), ("2.99.99", False),
+                                  ("3.0", None), ("suprowire 3.0.0", None), ("", None)]:
+            with self.subTest(version=version), patch.object(wire, "output",
+                                                              return_value=f"suprowire {version}\n".encode()):
+                self.assertIs(wire.supported(), expected)
+        with patch.object(wire, "output", side_effect=wire.WireError("timeout")):
+            self.assertIsNone(wire.supported())
+            with self.assertRaisesRegex(wire.WireError, "version_check"):
+                wire.gate()
+        self.fake("print('<b>not a version</b>')", version=None)
+        self.assertEqual(self.invoke("status"), dict(ok=False, error="version_check"))
+        (self.root / "suprowire").unlink()
+        self.assertEqual(self.invoke("questions", "count"), dict(ok=False, error="missing"))
 
-    def test_attention_timeout_does_not_trigger_a_version_check(self):
-        with patch.object(wire, "output", side_effect=wire.WireError("timeout")) as run:
-            with self.assertRaisesRegex(wire.WireError, "timeout"):
-                wire.attention(False)
-            run.assert_called_once_with("attention", "list", timeout=3, body=b"")
-
-    def test_attention_rejects_malformed_or_ambiguous_queue(self):
+    def test_questions_rejects_malformed_or_ambiguous_queue(self):
         row = dict(id=str(uuid4()), agent=ME, client="codex", project="demo",
                    question="Continue?", created_at=1797429470000)
-        with patch.object(wire, "client_supports", return_value=True):
+        with patch.object(wire, "gate"):
             for rows in [None, "bad", [None], [row, row], [dict(row, id="--help")],
                          [dict(row, agent="alice/shop;rm")], [dict(row, client="cmd")],
                          [dict(row, created_at=True)], [dict(row, created_at=-1)],
                          [dict(row, project={})], [dict(row, question="\0\u202e")]]:
                 with self.subTest(rows=rows), patch.object(wire, "client", return_value=dict(questions=rows)):
                     with self.assertRaises(wire.WireError):
-                        wire.run(["attention", "list"])
+                        wire.run(["questions", "list"])
 
-    def test_attention_open_forwards_only_a_canonical_id_and_filters_the_result(self):
+    def test_questions_open_forwards_only_a_canonical_id_and_filters_the_result(self):
         qid = str(uuid4())
         for opened in (True, False):
             answer = dict(opened=opened, project="/private", url="https://private.test")
-            self.fake(f'assert sys.argv[1:] == ["attention", "open", "{qid}"]; print({json.dumps(answer)!r})')
-            self.assertEqual(self.invoke("attention", "open", qid), dict(ok=True, opened=opened))
+            self.fake(f'assert sys.argv[1:] == ["questions", "open", "{qid}"]; print({json.dumps(answer)!r})')
+            self.assertEqual(self.invoke("questions", "open", qid), dict(ok=True, opened=opened))
         self.fake('print(\'{"opened":"true","error":"private text"}\')')
-        self.assertEqual(self.invoke("attention", "open", qid), dict(ok=False, error="failed"))
-        with patch.object(wire, "client") as cli:
+        self.assertEqual(self.invoke("questions", "open", qid), dict(ok=False, error="failed"))
+        with patch.object(wire, "client") as cli, patch.object(wire, "gate"):
             for args in [["open", "--help"], ["open", qid + ";cmd"], ["open", qid, "/tmp"], ["resolve", qid]]:
                 with self.assertRaises(wire.WireError):
-                    wire.run(["attention", *args])
+                    wire.run(["questions", *args])
             cli.assert_not_called()
+        # The 2.x command name no longer exists.
+        self.assertEqual(self.invoke("attention", "list"), dict(ok=False, error="invalid"))
 
     def test_missing_and_no_untrusted_errors(self):
         self.assertEqual(self.invoke("status"), {"ok": False, "error": "missing"})
@@ -136,7 +156,7 @@ else:
             "sys.exit('<b>private detail</b>')",
             "print('<img src=x>')",
             "print('x' * 1100000)",
-            'print(\'{"bindings":[{"agent":"<img src=x>"}]}\')',
+            'print(\'{"schema":3,"chats":[{"agent":"<img src=x>"}]}\')',
         ]:
             self.fake(script)
             self.assertEqual(self.invoke("status"), {"ok": False, "error": "failed"})
@@ -172,17 +192,12 @@ else:
         with patch.object(wire, "client", return_value=dict(bindings=[row])):
             self.assertEqual(wire.activity()["activity"][main["pin"]],
                              dict(activity="unknown", activity_reason="unknown"))
-        self.fake('import json; assert sys.argv[1:] == ["status"]; print(json.dumps(dict(bindings=[])))')
+        self.fake('assert sys.argv[1:] == ["status", "--json"]; print(\'{"schema":3,"chats":[]}\')')
         self.assertEqual(self.invoke("activity")["ok"], False)
         self.assertEqual(self.invoke("directory")["ok"], True)
-
-    def test_only_a_rejected_activity_subcommand_disables_local_polling(self):
-        self.fake('assert sys.argv[1:] == ["activity"]; sys.exit(2)')
-        self.assertEqual(self.invoke("activity"), dict(ok=False, error="activity_unsupported"))
-        self.fake('sys.exit(1)')
-        self.assertEqual(self.invoke("activity"), dict(ok=False, error="failed"))
-        self.fake('sys.exit(2)')
-        self.assertEqual(self.invoke("status"), dict(ok=False, error="failed"))
+        for code in (1, 2):
+            self.fake(f'sys.exit({code})')
+            self.assertEqual(self.invoke("activity"), dict(ok=False, error="failed"))
         self.fake('assert sys.argv[1:] == ["activity"]; print(\'{"bindings":[]}\')')
         self.assertEqual(self.invoke("activity"), dict(ok=True, activity={}))
 
@@ -192,10 +207,9 @@ else:
         remote = dict(peer, agent=TARGET)
         other = dict(peer, agent="bob/shop/qa")
         with (patch.object(wire, "client", side_effect=[
-                dict(bindings=[local]),
+                overview(local),
                 dict(IDENTITY, contacts=[peer, dict(peer, activity="idle"), peer, other, other]),
                 dict(REMOTE, contacts=[remote, dict(remote, state="offline"), remote])]),
-              patch.object(wire, "desktop_supported", return_value=True),
               patch.object(wire, "binary")):
             data = wire.directory()
         self.assertFalse(data["partial"])
@@ -206,18 +220,19 @@ else:
         self.assertEqual(set(data["validForMs"]), {other["agent"]})
 
     def test_directory_checks_presence_scope_lifetime_and_excludes_private_details(self):
-        remote = dict(agent="alice/shop/mac", state="online", client="codex",
-                      activity="working", activity_ttl=33, activity_reason="private")
+        # SuproWire 3.0.0 lists activity for a chat on another computer without its lifetime.
+        mac = dict(agent="alice/shop/mac", state="online", client="codex", activity="working")
+        # A lifetime, if the client provides one, lets the row show the report.
+        remote = dict(mac, agent="alice/shop/lab", activity_ttl=33, activity_reason="private")
         local = dict(remote, agent=ME, project="demo", current=False)
         peer = dict(agent=PEER, state="online", activity="idle", activity_ttl=30,
                     activity_reason="private")
         hidden = [dict(peer, agent=f"bob/shop/a{n}", **fields) for n, fields in enumerate([
             dict(activity_ttl=True), dict(activity_ttl=0), dict(activity_ttl=46),
             dict(state="offline"), dict(activity="private")])]
-        with (patch.object(wire, "client", side_effect=[dict(bindings=[local,remote]),
+        with (patch.object(wire, "client", side_effect=[overview(local, mac, remote),
                   dict(IDENTITY, contacts=[peer]+hidden), dict(REMOTE, contacts=[
                       dict(agent=TARGET, state="online", activity="waiting", activity_ttl=20)])]),
-              patch.object(wire, "desktop_supported", return_value=True),
               patch.object(wire, "binary")):
             data = wire.directory()
         self.assertEqual(data["activities"], {remote["agent"]:"working", PEER:"idle", TARGET:"waiting"})
@@ -227,36 +242,67 @@ else:
         self.assertEqual(data["remote"], {self.ref:[TARGET]})
 
     def test_status_filtering(self):
-        local = dict(agent=ME, state="online", route="queue_ready", current=False,
-                     client="codex", project="<img src=x>\u202e", thread="secret thread link")
-        remote = dict(agent="alice/shop/review", client="claude", state="offline")
-        payload = dict(bindings=[local, remote], unavailable_accounts=1)
-        self.fake(f"print({json.dumps(payload)!r})")
+        local = dict(agent=ME, state="ready", current=False, workspace="shop", client="codex",
+                     project="<img src=x>\u202e", thread="codex://threads/secret", previews=True,
+                     activity_sharing="owner", server_admin=True, visibility="shared")
+        remote = dict(agent="alice/shop/review", client="claude", state="offline", visibility="Private")
+        payload = overview(local, remote, unavailable_accounts=1, update=dict(status="available"))
+        self.fake(f"assert sys.argv[1:] == ['status', '--json']; print({json.dumps(payload)!r})")
         result = self.invoke("status")
         self.assertEqual(result["unavailable"], 1)
         here, there = result["agents"]
         self.assertTrue(here["sender"])
+        self.assertEqual((here["state"], here["visibility"]), ("ready", "shared"))
         self.assertEqual(here["project"], "img src=x")
         self.assertEqual(here["pin"], self.ref.split("@")[1])
         self.assertFalse(there["local"] or there["sender"])
-        self.assertNotIn("secret", str(result))
+        self.assertNotIn("visibility", there)
+        for private in ("secret", "thread", "sharing", "admin", "previews", "update"):
+            self.assertNotIn(private, str(result))
         self.assertNotIn(str(self.root), str(result))
-        self.assertEqual(self.connection.execute("PRAGMA user_version").fetchone()[0], 6)
+        self.assertEqual(self.connection.execute("PRAGMA user_version").fetchone()[0], 8)
 
-    def test_schema_7_keeps_existing_senders_and_contacts(self):
+    def test_five_states_and_a_bounded_next_step(self):
+        step = "Claude declined the prompt. Resume this Code session or reload the plugin."
+        rows = [dict(agent=f"alice/shop/s{i}", state=state, client="claude")
+                for i, state in enumerate(["ready", "online", "offline", "paused", "needs_action",
+                                           "waiting", "replies_only", "<b>", None])]
+        rows[4]["next_step"] = step + "\n\u202e<b>"
+        rows[3]["next_step"] = "x" * 500
+        rows[2]["next_step"] = ["not text"]
+        self.fake(f"print({json.dumps(overview(*rows))!r})")
+        agents = self.invoke("status")["agents"]
+        self.assertEqual([a["state"] for a in agents],
+                         ["ready", "online", "offline", "paused", "needs_action"] + ["unknown"] * 4)
+        self.assertEqual(agents[4]["next_step"], step + " <b>")
+        self.assertEqual(len(agents[3]["next_step"]), 400)
+        self.assertTrue(all("next_step" not in a for a in agents[:3] + agents[5:]))
+
+    def test_status_requires_schema_3(self):
+        chats = [dict(agent=ME, state="ready", client="codex", project="demo", current=False)]
+        for payload in [dict(bindings=chats), dict(schema=2, chats=chats), dict(schema=4, chats=chats),
+                        dict(schema="3", chats=chats), dict(schema=True, chats=chats)]:
+            with self.subTest(payload=payload):
+                self.fake(f"print({json.dumps(payload)!r})")
+                for args in [("status",), ("directory",)]:
+                    self.assertEqual(self.invoke(*args), {"ok": False, "error": "schema"})
+        self.fake(f"print({json.dumps(dict(schema=3, bindings=chats))!r})")
+        self.assertEqual(self.invoke("status"), {"ok": False, "error": "failed"})
+
+    def test_schema_8_keeps_existing_senders_and_contacts(self):
         second = dict(IDENTITY, agent="alice/shop/review", agent_id=12, contacts=[])
         ref = self.fake_directory(f"print({json.dumps(second)!r})")
         self.connection.executescript("""
-            PRAGMA user_version=7;
             INSERT INTO accounts VALUES ('shop', 'https://one.test'), ('studio', 'https://two.test');
         """)
         self.assertEqual(self.invoke("directory")["routes"], {self.ref: [PEER], ref: []})
         self.assertEqual(self.invoke("contacts", self.ref)["contacts"], [PEER])
-        self.assertEqual(self.connection.execute("PRAGMA user_version").fetchone()[0], 7)
+        self.assertEqual(self.connection.execute("PRAGMA user_version").fetchone()[0], 8)
 
     def test_unsupported_schema_stops_before_contact_lookup(self):
-        self.fake('assert sys.argv[1:] == ["status"]; print(\'{"bindings":[]}\')')
-        for version in (5, 8):
+        self.fake('assert sys.argv[1:] == ["status", "--json"]; print(\'{"schema":3,"chats":[]}\')')
+        # 2.4 used 7. Only the 3.0 client converts it, and newer versions are unknown.
+        for version in (6, 7, 9):
             with self.subTest(version=version):
                 self.connection.execute(f"PRAGMA user_version={version}")
                 for args in [("directory",), ("contacts", self.ref)]:
@@ -264,13 +310,12 @@ else:
 
     def test_overlapping_organizations_do_not_merge_or_block_other_namespaces(self):
         self.connection.executescript("""
-            PRAGMA user_version=7;
             INSERT INTO accounts VALUES ('shop', 'https://two.test');
         """)
         rows = [dict(agent=ME, server=server, client="codex", current=False, project="demo")
                 for server in ("https://one.test", "https://two.test")]
         rows.append(dict(agent="alice/studio/code", state="online"))
-        self.fake(f"assert sys.argv[1:] == ['status']; print({json.dumps(dict(bindings=rows))!r})")
+        self.fake(f"assert sys.argv[1:] == ['status', '--json']; print({json.dumps(overview(*rows))!r})")
         result = self.invoke("directory")
         self.assertEqual([row["agent"] for row in result["agents"]], ["alice/studio/code"])
         self.assertEqual(result["ambiguous"], ["shop"])
@@ -284,19 +329,18 @@ else:
     def test_status_overlap_is_respected_even_if_the_ledger_has_changed(self):
         rows = [dict(agent=ME, client="codex", current=False, project="demo"),
                 dict(agent="alice/shop/review", server="https://two.test")]
-        self.fake(f"print({json.dumps(dict(bindings=rows))!r})")
+        self.fake(f"print({json.dumps(overview(*rows))!r})")
         status = self.invoke("status")
         self.assertEqual(status["ambiguous"], ["shop"])
         self.assertEqual(status["agents"], [])
 
     def test_overlap_is_separate_from_unavailable_accounts_and_hides_server_details(self):
         self.connection.executescript("""
-            PRAGMA user_version=7;
             INSERT INTO accounts VALUES ('shop', 'https://two.test'),
                 ('default', 'https://one.test'), ('default', 'https://two.test'),
                 ('<img src=x>', 'https://one.test'), ('<img src=x>', 'https://two.test');
         """)
-        self.fake('print(\'{"bindings":[],"unavailable_accounts":1}\')')
+        self.fake('print(\'{"schema":3,"chats":[],"unavailable_accounts":1}\')')
         result = self.invoke("directory")
         self.assertEqual(result["ambiguous"], ["default", "shop"])
         self.assertTrue(result["partial"])
@@ -308,8 +352,8 @@ else:
         types = ["manual", "generated", "automatic", "secret", None]
         rows = [dict(agent=f"alice/shop/test-{i}", creation_type=origin, state="online")
                 for i, origin in enumerate(types)]
-        rows.append(dict(agent="alice/shop/codex-0123456789", state="replies_only"))
-        self.fake(f"print({json.dumps(dict(bindings=rows))!r})")
+        rows.append(dict(agent="alice/shop/codex-0123456789", state="needs_action"))
+        self.fake(f"print({json.dumps(overview(*rows))!r})")
         agents = self.invoke("status")["agents"]
         self.assertEqual([a.get("creation_type") for a in agents], types[:3] + [None] * 3)
         self.assertTrue(all("creation_type" not in a for a in agents[3:]))
@@ -342,19 +386,23 @@ else:
             "https://one.test",
         ))
         self.connection.commit()
-        payload = dict(bindings=[
-            dict(agent=a, state="waiting", current=False, client="codex", project="shop")
+        payload = overview(*[
+            dict(agent=a, state="offline", current=False, client="codex", project="shop")
             for a in (ME, other)
-        ] + [dict(agent="alice/shop/remote", state="online", client="codex")])
+        ], dict(agent="alice/shop/remote", state="online", client="codex"))
+        # Neither pairing has a grant for other workspaces.
+        empty = {wire.sender(a)["generation"]: dict(IDENTITY, agent=a, agent_id=n, contacts=[], truncated=False)
+                 for a, n in ((ME, 11), (other, 12))}
         self.fake(f"""
-if sys.argv[1:] == ["status"]:
+if sys.argv[1:] == ["status", "--json"]:
     print({json.dumps(payload)!r})
-elif sys.argv[1:] == ["--version"]:
-    print("suprowire 1.6.1")
 elif sys.argv[1:] == ["--profile", {str(self.profile)!r}, "contacts"]:
     print({json.dumps(IDENTITY)!r})
 elif sys.argv[1:] == ["--profile", {str(profile)!r}, "contacts"]:
     {second_script}
+elif sys.argv[1] == "desktop" and sys.argv[3:] == ["contacts"]:
+    import json
+    print(json.dumps({empty!r}[sys.argv[2]]))
 else:
     sys.exit(1)
 """)
@@ -424,11 +472,12 @@ else:
             os.kill(int(pidfile.read_text()), 0)
 
     def test_directory_output_budget_preserves_whole_routes(self):
-        mains = {f"alice/shop/s{i}": dict(agent=f"alice/shop/s{i}", pin="f" * 64)
+        mains = {f"alice/shop/s{i}": dict(agent=f"alice/shop/s{i}", namespace="shop", pin="f" * 64)
                  for i in range(wire.DIRECTORY_PROFILES + 1)}
-        summary = dict(agents=[dict(agent=a, sender=True) for a in mains], unavailable=0)
+        summary = dict(agents=[dict(agent=a, sender=True) for a in mains], unavailable=0, ambiguous=[])
         targets = ["b" * 32 + "/shop/" + f"worker{i:026}" for i in range(wire.MAX_ROWS)]
         with (patch.object(wire, "snapshot", return_value=(summary, mains)),
+              patch.object(wire, "remote_contacts", return_value=({}, False, 0)),
               patch.object(wire, "contacts", return_value=dict.fromkeys(targets, "online")) as lookup):
             result = wire.directory()
         self.assertTrue(result["partial"])
@@ -449,11 +498,16 @@ else:
             barrier.wait()
             return {}
 
-        mains = {f"alice/shop/s{i}": dict(agent=f"alice/shop/s{i}", pin="f" * 64)
+        mains = {f"alice/shop/s{i}": dict(agent=f"alice/shop/s{i}", namespace="shop", pin="f" * 64)
                  for i in range(wire.DIRECTORY_WORKERS * 2)}
-        summary = dict(agents=[dict(agent=a, sender=True) for a in mains], unavailable=0)
-        with (patch.object(wire, "snapshot", return_value=(summary, mains)),
-              patch.object(wire, "desktop_supported", return_value=False),
+        summary = dict(agents=[dict(agent=a, sender=True) for a in mains], unavailable=0, ambiguous=[])
+
+        def snapshot(origins, reports):
+            origins["shop"] = "https://one.test"
+            return summary, mains
+
+        with (patch.object(wire, "snapshot", side_effect=snapshot),
+              patch.object(wire, "remote_contacts", return_value=({}, False, 0)),
               patch.object(wire, "contacts", side_effect=lookup)):
             result = wire.directory()
         self.assertEqual(len(threads), wire.DIRECTORY_WORKERS)
@@ -492,6 +546,7 @@ else:
                     wire.send(self.ref, PEER, str(uuid4()))
 
     def test_body_constraints(self):
+        self.fake("sys.exit(1)")
         for body in [b"", b" ", b"a\0b", b"\xff", b"a" * 16001]:
             result = self.invoke("send", self.ref, PEER, str(uuid4()), body=body)
             self.assertEqual(result, {"ok": False, "error": "message"})
@@ -525,14 +580,12 @@ else:
         key, mid = str(uuid4()), str(uuid4())
         generation = wire.sender(ME)["generation"]
         rows = [dict(agent=ME, state="online", current=False, client="codex", project="demo")]
-        receipt = dict(source=ME, message=dict(sender="alice/studio/reply", recipient=TARGET, id=mid))
+        receipt = dict(source=ME, message=dict(sender=ME, recipient=TARGET, id=mid))
         report = dict(message_id=mid, recipient=TARGET, delivered_at="2026-01-02T03:04:05+00:00")
         self.fake(f"""
 args = sys.argv[1:]
-if args == ["status"]:
-    print({json.dumps(dict(bindings=rows))!r})
-elif args == ["--version"]:
-    print("suprowire 1.7.0")
+if args == ["status", "--json"]:
+    print({json.dumps(overview(*rows))!r})
 elif args == ["--profile", {str(self.profile)!r}, "contacts"]:
     print({json.dumps(IDENTITY)!r})
 else:
@@ -560,46 +613,26 @@ else:
         self.assertEqual(self.invoke("delivery", self.ref, mid, TARGET), {"ok": True, "stage": "delivered"})
         self.assertFalse(self.invoke("delivery", self.ref, mid, "alice/studio/other")["ok"])
 
-    def test_desktop_compatibility_and_closed_panel(self):
-        row = dict(agent=ME, current=False, client="codex", project="demo")
-        for version in (b"suprowire 1.6.1", b"suprowire 1.7.0-rc.1", b"unexpected"):
-            with (patch.object(wire, "binary"), patch.object(wire, "output", return_value=version) as output,
-                  patch.object(wire, "client", return_value=dict(bindings=[row])),
-                  patch.object(wire, "contacts", return_value={PEER: "offline"}),
-                  patch.object(wire, "remote_contacts") as remote):
-                wire.status()
-                output.assert_not_called()
-                result = wire.directory()
-                output.assert_called_once_with("--version", timeout=1)
-                remote.assert_not_called()
-                self.assertEqual(result["routes"], {self.ref: [PEER]})
-                self.assertNotIn("remote", result)
-                self.assertEqual(result["partial"], version == b"unexpected")
-
-    def test_failed_version_probe_differs_from_old_client_and_lost_contact(self):
-        row = dict(agent=ME, current=False, client="codex", project="demo")
-        for value, error in [(b"suprowire 1.6.1", "version_required"), (None, "version_check")]:
-            with (patch.object(wire, "binary"), patch.object(wire, "output", return_value=value,
-                  side_effect=None if value else wire.WireError("timeout")),
-                  patch.object(wire, "client", return_value=dict(bindings=[row])),
-                  patch.object(wire, "contacts", return_value={PEER: "offline"}),
-                  patch.object(wire, "remote_contacts") as remote, patch.object(sys, "stdin") as stdin):
-                result = wire.directory()
-                self.assertEqual(result["partial"], value is None)
-                self.assertEqual(result["routes"], {self.ref: [PEER]})
-                stdin.buffer = io.BytesIO(b"private")
-                with self.assertRaisesRegex(wire.WireError, error):
-                    wire.send(self.ref, TARGET, str(uuid4()))
-                remote.assert_not_called()
+    def test_status_and_directory_never_probe_the_version_themselves(self):
+        row = dict(agent=ME, current=False, client="codex", project="demo", state="ready")
+        with (patch.object(wire, "binary"), patch.object(wire, "output") as output,
+              patch.object(wire, "client", return_value=overview(row)),
+              patch.object(wire, "contacts", return_value={PEER: "offline"}),
+              patch.object(wire, "remote_contacts", return_value=({}, False, 0)) as remote):
+            wire.status()
+            result = wire.directory()
+        output.assert_not_called()
+        remote.assert_called_once()
+        self.assertEqual(result["routes"], {self.ref: [PEER]})
+        self.assertNotIn("remote", result)
+        self.assertFalse(result["partial"])
 
     def test_desktop_send_distinguishes_preflight_refusals_from_uncertain_writes(self):
         errors = {20: "sender_unavailable", 21: "quota", 22: "read_only", 23: "permission",
                   24: "recipient", 25: "rejected", 26: "check_failed", 1: "uncertain",
                   27: "receiver_upgrade", 28: "uncertain", 0: "uncertain"}
         self.fake(f"""
-if sys.argv[1:] == ['--version']:
-    print("suprowire 1.7.0")
-elif sys.argv[3] == 'contacts':
+if sys.argv[3] == 'contacts':
     print({json.dumps(REMOTE)!r} if sys.argv[1] == "desktop" else {json.dumps(IDENTITY)!r})
 else:
     assert sys.argv[3] == 'send'
@@ -623,8 +656,8 @@ else:
             dict(agent=TARGET, state="online"), dict(agent="alice/studio/second", state="unknown"),
             dict(agent="alice/studio/third"), dict(agent="alice/studio/fourth", state="<untrusted>"),
         ])
-        with (patch.object(wire, "binary"), patch.object(wire, "desktop_supported", return_value=True),
-              patch.object(wire, "client", side_effect=[dict(bindings=[row]), IDENTITY, REMOTE | fields])):
+        with (patch.object(wire, "binary"),
+              patch.object(wire, "client", side_effect=[overview(row), IDENTITY, REMOTE | fields])):
             result = wire.directory()
             self.assertTrue(result["partial"])
             self.assertEqual(result["remote"][self.ref], [c["agent"] for c in fields["contacts"]])
@@ -642,8 +675,7 @@ else:
             (dict(contacts=[dict(agent="alice/shop/other", state="online")]), True),
         ]:
             with (self.subTest(fields=fields), patch.object(wire, "binary"),
-                  patch.object(wire, "desktop_supported", return_value=True),
-                  patch.object(wire, "client", side_effect=[dict(bindings=[row]), IDENTITY, REMOTE | fields])):
+                  patch.object(wire, "client", side_effect=[overview(row), IDENTITY, REMOTE | fields])):
                 result = wire.directory()
                 self.assertEqual(result["partial"], partial)
                 self.assertEqual(result["routes"], {self.ref: [PEER]})
@@ -665,8 +697,8 @@ else:
                 return {TARGET: "online", "alice/qa": "offline"}, True, 0
             return {TARGET: "online", native: "online"}, False, 0
 
-        with (patch.object(wire, "binary"), patch.object(wire, "desktop_supported", return_value=True),
-              patch.object(wire, "client", return_value=dict(bindings=rows)),
+        with (patch.object(wire, "binary"),
+              patch.object(wire, "client", return_value=overview(*rows)),
               patch.object(wire, "contacts", side_effect=lambda m, **kw: {native: None} if m["agent"] == ME else {}),
               patch.object(wire, "remote_contacts", side_effect=extra)):
             result = wire.directory()
@@ -690,7 +722,7 @@ else:
             self.assertNotIn(native, str(wire.directory()["remote"]))
 
     def test_remote_send_rechecks_grant_and_organization_before_write(self):
-        with (patch.object(wire, "desktop_supported", return_value=True), patch.object(sys, "stdin") as stdin,
+        with (patch.object(sys, "stdin") as stdin,
               patch.object(wire, "client", return_value=dict(REMOTE, contacts=[])) as cli):
             for ref, target in [(ME, TARGET), (self.ref, "bob/studio/code"), (self.ref, TARGET)]:
                 stdin.buffer = io.BytesIO(b"private")
@@ -714,7 +746,7 @@ else:
                                     [(f"space{i}", "https://two.test") for i in range(wire.MAX_ROWS)])
         self.connection.commit()
         row = dict(agent=ME, current=False, client="codex", project="demo")
-        with (patch.object(wire, "binary"), patch.object(wire, "client", side_effect=[dict(bindings=[row]), IDENTITY]),
+        with (patch.object(wire, "binary"), patch.object(wire, "client", side_effect=[overview(row), IDENTITY]),
               patch.object(wire, "remote_contacts") as extra):
             result = wire.directory()
             self.assertTrue(result["partial"])
@@ -726,15 +758,16 @@ else:
     def test_remote_screenshot_and_mismatched_receipts(self):
         key, mid = str(uuid4()), str(uuid4())
         generation = wire.sender(ME)["generation"]
+        # 3.0 no longer returns a private reply address as the author.
         for source, author in [(ME, "alice/studio/reply"), ("alice/shop/other", "alice/studio/reply"),
                                (ME, "bob/studio/reply"), (ME, ME), (ME, TARGET),
                                (ME, "alice/shop/other"), ("alice/shop/other", ME)]:
             result = dict(source=source, message=dict(sender=author, recipient=TARGET, id=mid))
-            with (patch.object(wire, "desktop_supported", return_value=True), patch.object(sys, "stdin") as stdin,
+            with (patch.object(sys, "stdin") as stdin,
                   patch("capture.screenshot_path", return_value=self.root / "image.png"),
                   patch.object(wire, "client", side_effect=[REMOTE, result]) as cli):
                 stdin.buffer = io.BytesIO()
-                if source == ME and author in (ME, "alice/studio/reply"):
+                if source == ME and author == ME:
                     self.assertEqual(wire.send(self.ref, TARGET, key, "shot"), {"id": mid})
                 else:
                     with self.assertRaisesRegex(wire.WireError, "uncertain"):

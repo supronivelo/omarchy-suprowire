@@ -18,26 +18,38 @@ function hiddenNames(names) {
   return valid.slice(0, 3).join(", ") + (valid.length > 3 ? ", …" : "")
 }
 
-function clean(value) {
+function clean(value, limit) {
   return typeof value === "string"
-    ? value.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069<>]/g, "").slice(0, 100) : ""
+    ? value.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069<>]/g, "").slice(0, limit || 100) : ""
 }
 
+// The five states of suprowire status --json. Contacts report only online or offline.
+const STATES = ["ready", "online", "offline", "paused", "needs_action"]
+
 function ready(row) {
-  return row.state === "online" && (row.route === "queue_ready" || row.route === "desktop_ready")
+  return row.state === "ready"
 }
 
 function connected(row) {
-  return row.state === "online" || row.state === "replies_only"
+  return row.state === "ready" || row.state === "online"
 }
 
 function status(row) {
-  if (connected(row)) return "online"
-  if (row.state === "paused") return "paused"
-  if (["connecting", "reconnecting", "waiting"].includes(row.state)) return "connecting"
-  if (["offline", "off", "disabled", "registered", "missing_codex", "codex_unavailable"].includes(row.state))
-    return "offline"
-  return "unknown"
+  return STATES.includes(row.state) ? row.state : "unknown"
+}
+
+// The CLI's next step, shown as plain text. Only status rows carry one.
+function nextStep(row) {
+  return row.team || row.remote ? "" : clean(row.next_step, 400)
+}
+
+function visibility(row) {
+  return row.visibility === "shared" || row.visibility === "private" ? row.visibility : ""
+}
+
+// Connect another chat in a workspace this computer already has an account for.
+function setupCommand(ns) {
+  return typeof ns === "string" && /^[a-z][a-z0-9_-]{0,31}$/.test(ns) ? "suprowire connect --workspace " + ns : ""
 }
 
 function deadlines(durations, now) {
@@ -88,20 +100,10 @@ function activityReason(row) {
   }
 }
 
-// Keep the receiver's diagnostic state separate from the connection label.
+// What the state means for mail. A contact's server presence says only whether it is connected.
 function statusDetail(row) {
   if (row.team || row.remote) return row.state === "unknown" ? "unavailable" : ""
-  if (row.local && row.state === "online") {
-    // A cached route check can predate the latest host observation.
-    if (row.route === "desktop_blocked")
-      return ["working", "waiting", "idle"].includes(activity(row)) ? "" : "desktop_blocked"
-    if (activity(row) === "problem" && ["thread_unavailable", "host_unavailable"].includes(activityReason(row)))
-      return ""
-    return ready(row) ? "ready" : "unverified"
-  }
-  const details = ["replies_only", "off", "disabled", "registered", "reconnecting", "waiting",
-                   "uncertain", "missing_codex", "codex_unavailable"]
-  return details.includes(row.state) ? row.state : ""
+  return STATES.includes(row.state) ? row.state : ""
 }
 
 function senderKey(row) {
@@ -133,7 +135,7 @@ function deliveryArgs(ref, mid, target) {
 // Keep a confirmed refusal when the draft closes before the response arrives.
 function failedReceipt(error) {
   const known = ["sender_unavailable", "quota", "read_only", "permission", "recipient",
-    "rejected", "check_failed", "receiver_upgrade", "version_check", "version_required", "sender", "ambiguous",
+    "rejected", "check_failed", "receiver_upgrade", "version_check", "update_required", "sender", "ambiguous",
     "screenshot", "message", "missing", "schema"]
   return known.includes(error) ? "error." + error : "uncertain"
 }
@@ -200,7 +202,7 @@ function directory(agents, routes, presence, remote, activities) {
     const entry = entries[target] || add({agent:target, team:!across, remote:across,
       state:state === "online" || state === "offline" ? state : "unknown"})
     if (across) {
-      if (entry.row.creation_type === "automatic" || entry.row.state === "replies_only") return
+      if (entry.row.creation_type === "automatic") return
       if (entry.sources.length && namespaceOf(entry.sources[0]) === entry.ns) return
     }
     if (entry.sources.indexOf(row.agent) < 0) entry.sources.push(row.agent)
@@ -216,7 +218,7 @@ function directory(agents, routes, presence, remote, activities) {
   for (const row of agents) {
     const key = senderKey(row)
     if (!key || !remote || !Array.isArray(remote[key])) continue
-    if (row.creation_type === "automatic" || row.state === "replies_only") continue
+    if (row.creation_type === "automatic") continue
     for (const target of remote[key].slice(0, 512))
       if (ownRemote(row.agent, target)) link(row, target, true)
   }

@@ -19,6 +19,9 @@ Rectangle {
   readonly property string detail: [client, project].filter(Boolean).join(" · ")
   readonly property string connection: Model.status(row)
   readonly property string diagnostic: Model.statusDetail(row)
+  readonly property string nextStep: Model.nextStep(row)
+  readonly property bool blocked: connection === "needs_action"
+  readonly property string visibility: Model.visibility(row)
   readonly property string activity: Model.activity(row)
   readonly property string reason: Model.activityReason(row)
   readonly property bool reported: activity !== "" && activity !== "unknown"
@@ -26,13 +29,14 @@ Rectangle {
   readonly property string reasonLabel: reason ? strings.t("reason." + reason) : ""
   readonly property string activityDetail: [activityLabel,
     activity === "sleeping" ? strings.t("activity.sleepingHint") : reasonLabel].filter(Boolean).join(" · ")
-  readonly property color stateColor: connection === "online" ? app.wireMint
-    : connection === "connecting" || row.state === "uncertain" ? Commons.Color.warning : app.muted
-  implicitHeight: mainRow.height + (reported && reasonLabel ? explanation.implicitHeight + Style.space(4) : 0)
+  readonly property bool connected: connection === "ready" || connection === "online"
+  readonly property color stateColor: connected ? app.wireMint : blocked ? Commons.Color.urgent : app.muted
+  readonly property string explanationText: blocked ? nextStep : reported ? reasonLabel : ""
+  implicitHeight: mainRow.height + (explanationText ? explanation.implicitHeight + Style.space(4) : 0)
   radius: Style.cornerRadius
   Accessible.role: canPick ? Accessible.Button : Accessible.StaticText
   Accessible.name: [entry.agent, strings.t("state." + connection), activityDetail,
-    diagnostic ? strings.t("state." + diagnostic) : ""].filter(Boolean).join(" · ")
+    diagnostic ? strings.t("detail." + diagnostic) : "", nextStep].filter(Boolean).join(" · ")
   Accessible.onPressAction: if (canPick) app.begin(entry.agent)
   color: canPick && (hover.hovered || highlighted) ? Style.hoverFillFor(app.ink, app.accent) : "transparent"
 
@@ -65,12 +69,6 @@ Rectangle {
       elide: Text.ElideMiddle
       font.bold: item.canPick
     }
-    Plain {
-      visible: item.diagnostic === "desktop_blocked" && !item.reported
-      text: "⚠"
-      color: Commons.Color.warning
-      font.pixelSize: Style.font.iconLarge
-    }
     ActivityBadge {
       visible: item.reported
       Layout.maximumWidth: mainRow.width * 0.48
@@ -83,7 +81,7 @@ Rectangle {
       Layout.maximumWidth: mainRow.width * 0.48
       font.pixelSize: Style.font.bodySmall
       text: item.strings.t("state." + item.connection)
-      color: item.connection === "online" ? item.app.muted : item.stateColor
+      color: item.connected ? item.app.muted : item.stateColor
     }
     Plain {
       text: item.canPick ? "›" : " "
@@ -92,15 +90,17 @@ Rectangle {
     }
   }
 
+  // The reason for a reported activity, or the CLI's next step for a chat that needs action.
   Plain {
     id: explanation
-    visible: item.reported && !!item.reasonLabel
+    visible: !!item.explanationText
     anchors.top: mainRow.bottom
     anchors.topMargin: -Style.space(3)
     anchors.left: mainRow.left
     anchors.leftMargin: Style.space(18) + mainRow.spacing
     anchors.right: mainRow.right
-    text: item.reasonLabel
+    text: item.explanationText
+    wrapMode: Text.Wrap
     color: Qt.alpha(item.app.ink, 0.87)
     font.pixelSize: Style.font.bodySmall
   }
@@ -112,13 +112,15 @@ Rectangle {
     delay: 600
     contentItem: Plain {
       text: item.entry.agent
-        + "\n" + item.strings.t(item.kind === "other" && item.connection === "online"
+        + "\n" + item.strings.t(item.kind === "other" && item.connected
           ? "agent.elsewhere" : "agent." + item.kind)
         + " · " + item.strings.t("state." + item.connection)
         + (item.activityDetail ? "\n" + item.activityDetail : "")
         + (item.row.remote ? "\n" + item.strings.t("otherWorkspace") : "")
+        + (item.visibility ? "\n" + item.strings.t("visibility." + item.visibility) : "")
         + (item.detail ? "\n" + item.detail : "")
-        + (item.diagnostic ? "\n" + item.strings.t("state." + item.diagnostic) : "")
+        + (item.diagnostic ? "\n" + item.strings.t("detail." + item.diagnostic) : "")
+        + (item.nextStep && !item.blocked ? "\n" + item.nextStep : "")
         + (item.row.creation_type === "generated" ? "\n" + item.strings.t("generatedName") : "")
         + (item.canPick ? "" : "\n" + item.strings.t("noRoute"))
       font.pixelSize: Style.font.bodySmall

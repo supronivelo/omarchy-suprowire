@@ -10,7 +10,7 @@ Column {
   id: queue
   required property var app
   required property var strings
-  readonly property bool showing: app.opened && app.overview && !app.locked
+  readonly property bool showing: app.opened && app.overview && !app.locked && !app.updateRequired
   readonly property int period: Math.max(0, Math.min(3600, Number(app.setting("attentionSeconds", 10)) || 0))
   property int count: 0
   property var questions: []
@@ -25,7 +25,7 @@ Column {
   function refresh() {
     if (app.locked || listJob.running) return
     listJob.epoch = epoch
-    listJob.start(["attention", showing ? "list" : "count"])
+    listJob.start(["questions", showing ? "list" : "count"])
   }
 
   function openChat(id) {
@@ -34,7 +34,7 @@ Column {
     manualId = ""
     openJob.epoch = epoch
     openJob.questionId = id
-    openJob.start(["attention", "open", id])
+    openJob.start(["questions", "open", id])
   }
 
   function showHint() {
@@ -64,8 +64,9 @@ Column {
     openFailed = false
   }
 
+  // An older client gets no polls. The directory refresh notices an update.
   Timer {
-    running: !queue.app.locked && queue.period > 0
+    running: !queue.app.locked && queue.period > 0 && !queue.app.updateRequired
     repeat: true
     triggeredOnStart: true
     interval: Math.max(5, queue.period) * 1000
@@ -82,8 +83,13 @@ Column {
         if (queue.showing || queue.period > 0) Qt.callLater(queue.refresh)
         return
       }
-      queue.unavailable = !data.ok
-      if (!data.ok) return
+      queue.app.noticeClient(data)
+      queue.unavailable = !data.ok && !queue.app.updateRequired
+      if (!data.ok) {
+        // An older client has no questions for this panel.
+        if (queue.app.updateRequired) queue.lock()
+        return
+      }
       queue.count = data.count
       if (queue.showing && JSON.stringify(data.questions) !== JSON.stringify(queue.questions)) {
         queue.questions = data.questions
@@ -97,6 +103,7 @@ Column {
     property int epoch
     property string questionId
     onResult: function(data) {
+      queue.app.noticeClient(data)
       if (!queue.showing || epoch !== queue.epoch) return
       if (data.ok && data.opened) {
         queue.app.close()

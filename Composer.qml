@@ -18,7 +18,7 @@ Column {
   property string previous: ""
   readonly property string message: body.text
   readonly property Item focusItem: app.sender ? body : fromPicker
-  readonly property bool waiting: !!app.recipientRow && ["offline", "off", "registered", "paused"].indexOf(app.recipientRow.state) >= 0
+  readonly property bool waiting: !!app.recipientRow && ["offline", "paused"].indexOf(app.recipientRow.state) >= 0
   spacing: Style.space(10)
 
   function keyFor(sender, recipient, text) {
@@ -177,8 +177,7 @@ Column {
   Plain {
     width: parent.width
     visible: !!draft.app.sender
-    text: draft.strings.t(Model.ownRemote(draft.app.sender, draft.app.recipient)
-      ? "remoteReply" : "reply").arg(draft.app.sender)
+    text: draft.strings.t("reply").arg(draft.app.sender)
     wrapMode: Text.WrapAnywhere
     color: draft.app.muted
     font.pixelSize: Style.font.bodySmall

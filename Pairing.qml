@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Commons
 import qs.Ui as Ui
+import "Model.js" as Model
 
 Column {
   id: guide
@@ -28,7 +29,7 @@ Column {
     readOnly: true
     selectByMouse: true
     foreground: guide.app.ink
-    text: "suprowire connect --namespace " + guide.app.pairing
+    text: Model.setupCommand(guide.app.pairing)
   }
   Action {
     id: copy

@@ -34,12 +34,17 @@ Ui.BarWidget {
   property var remoteUntil: ({})
   property double activityClock: 0
   property int activitySession: 0
-  property bool activityUnsupported: false
-  readonly property bool observing: opened && overview && !locked
+  // An older client than 3.0 only answers --version. The panel then shows the update prompt alone.
+  property bool updateRequired: false
+  readonly property bool observing: opened && overview && !locked && !updateRequired
+
+  function noticeClient(data) {
+    if (data.error === "update_required") updateRequired = true
+    else if (data.ok) updateRequired = false
+  }
 
   onObservingChanged: {
     activitySession++
-    activityUnsupported = false
     activityClock = Date.now()
     activityByPin = ({})
     if (observing) Qt.callLater(refreshActivity)
@@ -54,7 +59,7 @@ Ui.BarWidget {
   // Local reads use one daemon connection for all chats. They never fetch
   // contacts or change the list model, selection, sender pin or scroll offset.
   Timer {
-    running: root.observing && root.period > 0 && !root.activityUnsupported
+    running: root.observing && root.period > 0
     interval: 5000
     repeat: true
     onTriggered: root.refreshActivity()
@@ -74,13 +79,12 @@ Ui.BarWidget {
     id: activityJob
     property int session
     onResult: function(data) {
+      root.noticeClient(data)
       if (!root.observing) return
       if (session !== root.activitySession) {
         Qt.callLater(root.refreshActivity)
         return
       }
-      // Recheck on the next open so an upgraded CLI needs no shell restart.
-      root.activityUnsupported = data.error === "activity_unsupported"
       root.activityByPin = data.ok && data.activity ? data.activity : ({})
       forgetLocal.restart()
     }
@@ -185,7 +189,7 @@ Ui.BarWidget {
   }
 
   function refresh() {
-    attention.refresh()
+    questions.refresh()
     refreshDirectory()
   }
 
@@ -235,7 +239,7 @@ Ui.BarWidget {
       session++
       button.hideOwnTooltip()
       close()
-      attention.lock()
+      questions.lock()
       book = Model.directory([])
       remoteUntil = ({})
       remembered = ({})
@@ -263,7 +267,7 @@ Ui.BarWidget {
     id: receiptTimer
     interval: 4000
     running: root.opened && !root.composing && !delivery.running && !!root.lastId
-      && root.receipt !== "replied" && root.checks < 15
+      && root.receipt !== "replied" && root.checks < 15 && !root.updateRequired
     repeat: true
     onTriggered: { root.checks++; root.checkDelivery() }
   }
@@ -278,7 +282,8 @@ Ui.BarWidget {
         if (root.opened || root.period > 0) Qt.callLater(root.refreshDirectory)
         return
       }
-      root.problem = data.ok ? "" : (data.error || "failed")
+      root.noticeClient(data)
+      root.problem = data.ok || root.updateRequired ? "" : (data.error || "failed")
       root.unavailable = data.unavailable > 0 || !!data.partial
       root.hiddenNamespaces = Model.hiddenNames(data.ambiguous)
       if (data.ok && data.folded) directory.restoreFolds(data.folded)
@@ -310,6 +315,7 @@ Ui.BarWidget {
     property string forSender
     property string targetAddress
     onResult: function(data) {
+      root.noticeClient(data)
       if (data.ok && /^[a-f0-9-]{36}$/.test(data.id)) {
         root.lastTarget = targetAddress
         root.lastFrom = forSender
@@ -344,6 +350,7 @@ Ui.BarWidget {
     id: delivery
     property string mid
     onResult: function(data) {
+      root.noticeClient(data)
       const stages = ["saved","delivered","read","replied"]
       if (data.ok && mid === root.lastId && stages.indexOf(data.stage) > stages.indexOf(root.receipt))
         root.receipt = data.stage
@@ -363,15 +370,17 @@ Ui.BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    active: !root.locked && (!!root.problem || root.unavailable || root.receiptWarning || attention.unavailable)
+    active: !root.locked && (root.updateRequired || !!root.problem || root.unavailable || root.receiptWarning
+      || questions.unavailable)
     labelVisible: false
     hasVisualContent: true
     fixedWidth: root.vertical ? -1 : Math.max(Style.bar.iconSlot, markRow.implicitWidth + Style.space(10))
     fixedHeight: root.vertical ? Math.max(Style.bar.iconSlot, markRow.implicitHeight + Style.space(10)) : -1
-    tooltipText: strings.t("tooltip").arg(root.loaded && !root.problem ? root.ratio : "—")
+    tooltipText: root.updateRequired ? "SuproWire\n" + strings.t("error.update_required")
+      : strings.t("tooltip").arg(root.loaded && !root.problem ? root.ratio : "—")
       .arg(root.loaded && !root.problem ? root.localRatio : "—")
-      + (attention.count ? "\n" + attention.title : "")
-      + (attention.unavailable ? "\n" + strings.t("error.questions") : "")
+      + (questions.count ? "\n" + questions.title : "")
+      + (questions.unavailable ? "\n" + strings.t("error.questions") : "")
     onTooltipTextChanged: {
       if (tooltipHovered && bar && !root.opened && !root.locked) bar.showTooltip(button, tooltipText)
     }
@@ -397,7 +406,7 @@ Ui.BarWidget {
         }
       }
       Rectangle {
-        visible: !root.locked && attention.count > 0
+        visible: !root.locked && !root.updateRequired && questions.count > 0
         height: Math.min(root.barSize, Style.space(18))
         width: Math.min(root.vertical ? root.barSize : Infinity,
           Math.max(height, countLabel.implicitWidth + Style.space(8)))
@@ -406,7 +415,7 @@ Ui.BarWidget {
         Plain {
           id: countLabel
           anchors.fill: parent
-          text: I18n.formatNumber(attention.count)
+          text: I18n.formatNumber(questions.count)
           horizontalAlignment: Text.AlignHCenter
           color: root.lightPanel ? "#ffffff" : "#10233a"
           font.family: button.fontFamily
@@ -431,7 +440,8 @@ Ui.BarWidget {
     bar: root.bar
     owner: root
     open: root.opened && !root.snipping
-    focusTarget: root.composing ? editor.focusItem : root.pairing ? setup.focusItem : directory.focusItem
+    focusTarget: root.composing ? editor.focusItem : root.pairing ? setup.focusItem
+      : root.updateRequired ? focusBox : directory.focusItem
     contentWidth: panel.fittedContentWidth(Style.space(405))
     contentHeight: panel.fittedContentHeight(stack.implicitHeight)
 
@@ -496,15 +506,15 @@ Ui.BarWidget {
               }
             }
             Plain {
-              visible: root.overview && root.loaded && !root.problem
+              visible: root.overview && root.loaded && !root.problem && !root.updateRequired
               color: root.muted
               text: root.ratio
             }
             Action { text: "×"; tooltipText: strings.t("close"); onClicked: root.close() }
           }
 
-          Attention {
-            id: attention
+          Questions {
+            id: questions
             width: parent.width
             app: root
             strings: stringsRef
@@ -516,8 +526,9 @@ Ui.BarWidget {
             width: parent.width
             visible: root.overview && text !== ""
             wrapMode: Text.Wrap
-            color: root.problem ? Commons.Color.urgent : root.muted
+            color: root.problem || root.updateRequired ? Commons.Color.urgent : root.muted
             text: {
+              if (root.updateRequired) return strings.t("error.update_required")
               if (!root.loaded) return ""
               if (root.problem) return strings.t("error." + root.problem, strings.t("error.failed"))
               const notices = []
@@ -530,7 +541,7 @@ Ui.BarWidget {
 
           RowLayout {
             id: receiptRow
-            visible: root.overview && root.receipt !== ""
+            visible: root.overview && root.receipt !== "" && !root.updateRequired
             width: parent.width
             Plain {
               Layout.fillWidth: true
@@ -549,12 +560,12 @@ Ui.BarWidget {
 
           Directory {
             id: directory
-            visible: root.overview
+            visible: root.overview && !root.updateRequired
             width: parent.width
             app: root
             strings: stringsRef
             availableHeight: panel.availableCardHeight - panel.verticalContentInset - banner.height - stack.spacing
-              - (attention.visible ? attention.height + stack.spacing : 0)
+              - (questions.visible ? questions.height + stack.spacing : 0)
               - (notice.visible ? notice.height + stack.spacing : 0)
               - (receiptRow.visible ? receiptRow.height + stack.spacing : 0)
           }

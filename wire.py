@@ -28,15 +28,13 @@ DIRECTORY_SECONDS = 6
 CONTACT_SECONDS = 3
 NAME = r"[a-z][a-z0-9_-]{0,31}"
 ADDRESS = re.compile(rf"{NAME}/(?:(?!default/){NAME}/)?{NAME}")
-STATES = {
-    "online", "offline", "registered", "reconnecting", "connecting", "waiting",
-    "off", "paused", "disabled", "uncertain", "replies_only", "unknown",
-    "missing_codex", "codex_unavailable",
-}
-ROUTES = {
-    "queue_ready", "desktop_ready", "monitor_unverified", "desktop_waiting",
-    "desktop_blocked", "unverified",
-}
+# The five states of status --json schema 3. Receiver details stay in the CLI.
+STATES = {"ready", "online", "offline", "paused", "needs_action"}
+VISIBILITY = {"private", "shared"}
+# The pairing database and status format of SuproWire 3.0.
+DATABASE = 8
+STATUS = 3
+RELEASE = (3, 0, 0)
 # Only desktop send reserves these codes for definitive rejections.
 DESKTOP_REJECTIONS = {
     20: "sender_unavailable", 21: "quota", 22: "read_only", 23: "permission",
@@ -101,10 +99,6 @@ def output(*args, body=b"", timeout=12):
                     data.extend(chunk)
                     require(len(data) <= MAX_JSON)
             code = proc.wait(timeout=max(0, deadline - time.monotonic()))
-            # Clap rejects this fixed, argument-free subcommand with exit 2
-            # on older clients. Runtime failures must keep polling.
-            if code == 2 and args == ("activity",):
-                raise WireError("activity_unsupported")
             if (code in DESKTOP_REJECTIONS and len(args) >= 3
                     and args[0] == "desktop" and args[2] == "send"):
                 raise SendRejected(DESKTOP_REJECTIONS[code])
@@ -123,20 +117,29 @@ def client(*args, body=b"", timeout=12):
     return result
 
 
-def client_supports(minimum, timeout=1):
-    """False for a known older client, None if the probe failed."""
+def supported(timeout=2):
+    """True for 3.0.0 or later, False for a known older client, None if the probe failed."""
     try:
         version = output("--version", timeout=timeout).strip()
-    except (WireError, OSError):
+    except WireError as exc:
+        if str(exc) == "missing":
+            raise
+        return None
+    except OSError:
         return None
     match = re.fullmatch(rb"suprowire (\d{1,5})\.(\d{1,5})\.(\d{1,5})(-[A-Za-z0-9.-]{1,64})?", version)
     if not match:
         return None
-    return not match[4] and tuple(map(int, match.groups()[:3])) >= minimum
+    release = tuple(map(int, match.groups()[:3]))
+    # A pre-release precedes its release: 3.0.0-rc.1 is older than 3.0.0.
+    return release > RELEASE or (release == RELEASE and not match[4])
 
 
-def desktop_supported(timeout=1):
-    return client_supports((1, 7, 0), timeout)
+def gate():
+    """Ask an older client only for its version. It gets no other command."""
+    found = supported()
+    require(found is not None, "version_check")
+    require(found, "update_required")
 
 
 def address(value):
@@ -165,18 +168,11 @@ def display_text(text):
     return "".join(c for c in " ".join(text.split()) if c.isprintable()).strip()
 
 
-def attention(details):
+def questions(details):
     """The CLI owns the durable queue. Never consult a server or a pairing profile."""
-    try:
-        rows = client("attention", "list", timeout=3).get("questions")
-    except WireError as exc:
-        # Probe only after a rejection. A successful poll needs one CLI process,
-        # and an older client can start returning questions on its very next poll.
-        if str(exc) == "failed" and client_supports((2, 1, 0)) is False:
-            return dict(count=0, questions=[])
-        raise
+    rows = client("questions", "list", timeout=3).get("questions")
     require(isinstance(rows, list) and len(rows) <= MAX_ROWS)
-    questions, seen = [], set()
+    items, seen = [], set()
     for row in rows:
         require(isinstance(row, dict) and uuid(row.get("id")) and row["id"] not in seen)
         seen.add(row["id"])
@@ -188,16 +184,16 @@ def attention(details):
         require(question)
         # A closed panel only needs the count. Keep paths, links and session IDs out of QML.
         if details:
-            questions.append(dict(id=row["id"], agent=row["agent"], client=row["client"],
-                                  project=project[:80], question=question[:1024], created_at=created))
-    questions.sort(key=lambda question: question["created_at"])
-    return dict(count=len(rows), questions=questions)
+            items.append(dict(id=row["id"], agent=row["agent"], client=row["client"],
+                              project=project[:80], question=question[:1024], created_at=created))
+    items.sort(key=lambda question: question["created_at"])
+    return dict(count=len(rows), questions=items)
 
 
 def open_question(qid):
     require(uuid(qid), "invalid")
     # The CLI resolves the local destination. Never accept a command, URL or path here.
-    opened = client("attention", "open", qid, timeout=5).get("opened")
+    opened = client("questions", "open", qid, timeout=5).get("opened")
     require(type(opened) is bool)
     return dict(opened=opened)
 
@@ -218,9 +214,9 @@ def bindings(origins=None):
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
         conn.execute("PRAGMA trusted_schema=OFF")
         conn.execute("BEGIN")
-        require(conn.execute("PRAGMA user_version").fetchone()[0] in (6, 7), "schema")
-        # Schema 7 lets several organizations use one namespace. Match the
-        # client's unique_origin check before using an address as a lookup key.
+        require(conn.execute("PRAGMA user_version").fetchone()[0] == DATABASE, "schema")
+        # Several organizations can use one workspace name. Match the client's
+        # unique_origin check before using an address as a lookup key.
         servers = "SELECT namespace, origin FROM accounts UNION SELECT namespace, origin FROM bindings"
         ambiguous = {row[0] for row in conn.execute(f"""
             SELECT namespace FROM ({servers}) GROUP BY namespace HAVING count(*) > 1 LIMIT ?
@@ -311,16 +307,17 @@ class Contacts(dict):
 
 
 def snapshot(origins=None, reports=None):
-    binary()
     if not database().exists():
         return dict(agents=[], unavailable=0, ambiguous=[]), {}
-    overview = client("status")
-    rows = overview.get("bindings")
+    overview = client("status", "--json")
+    # Refuse any other format rather than guess what its fields mean.
+    require(type(overview.get("schema")) is int and overview["schema"] == STATUS, "schema")
+    rows = overview.get("chats")
     unavailable = overview.get("unavailable_accounts", 0)
     require(type(unavailable) is int and 0 <= unavailable <= MAX_ROWS)
     require(isinstance(rows, list) and len(rows) <= MAX_ROWS)
     mains, ambiguous = bindings(origins)
-    # Status can predate our read transaction. The CLI marks namespaces
+    # Status can predate our read transaction. The CLI marks workspaces
     # shared by multiple organizations with a server on every affected row.
     for row in rows:
         require(isinstance(row, dict) and address(row.get("agent")))
@@ -336,21 +333,27 @@ def snapshot(origins=None, reports=None):
         host = row.get("client")
         if host not in ("codex", "claude"):
             host = "unknown"
-        state, route = row.get("state"), row.get("route")
+        state = row.get("state")
         state = state if state in STATES else "unknown"
-        if state != "online" or route not in ROUTES:
-            route = "unverified"
         project = row.get("project")
         local = isinstance(project, str) and "current" in row
         project = "".join(c for c in project[:80] if c.isprintable() and c not in "<>&") if local else ""
         main = mains.get(agent)
-        eligible = bool(local and main and host == main["host"] and not row.get("replies_only")
-                        and state not in {"disabled", "off", "replies_only"})
-        item = dict(agent=agent, client=host, state=state, route=route, project=project,
+        # The ledger query already skips disabled, disconnected and work-sender pairings.
+        eligible = bool(local and main and host == main["host"])
+        item = dict(agent=agent, client=host, state=state, project=project,
                     local=local, sender=eligible, pin=main["pin"] if eligible else "")
+        # One sentence from the CLI, for example the command that fixes needs_action.
+        step = row.get("next_step")
+        if isinstance(step, str) and (step := display_text(step)[:400]):
+            item["next_step"] = step
+        if row.get("visibility") in VISIBILITY:
+            item["visibility"] = row["visibility"]
         origin = row.get("creation_type")
         if origin in ("manual", "generated", "automatic"):
             item["creation_type"] = origin
+        # SuproWire 3.0.0 omits activity_ttl here. Without a lifetime the row
+        # shows only its state, unless a contact lookup reports the activity.
         if not local and reports is not None and (report := shared(row)):
             reports[agent] = report
         agents.append(item)
@@ -481,16 +484,10 @@ def directory():
 
         # The same recipient name can occur in two organizations, even when
         # neither workspace has a local profile. Collect both before publishing.
-        left = deadline - time.monotonic()
-        supported = False
-        if routes and (len(origins) > MAX_ROWS or left <= 0):
+        if routes and (len(origins) > MAX_ROWS or deadline <= time.monotonic()):
             # Never use a partial organization index to resolve remote recipients.
             partial = True
         elif routes:
-            supported = desktop_supported(timeout=min(1, left))
-            if supported is None:
-                partial = True
-        if supported:
             native = {a for targets in routes.values() for a in targets}
             hidden = set(summary["ambiguous"])
             local = set(origins)
@@ -579,9 +576,6 @@ def send(reference, target, key, screenshot=None):
     remote = target if namespace(reference) != namespace(target) else None
     main = sender(reference, remote)
     if remote:
-        supported = desktop_supported()
-        require(supported is not None, "version_check")
-        require(supported, "version_required")
         require(target in remote_contacts(main)[0], "recipient")
         args = ["desktop", main["generation"], "send", target, "--from", main["agent"]]
     else:
@@ -600,15 +594,10 @@ def send(reference, target, key, screenshot=None):
         message = result.get("message")
         require(isinstance(message, dict) and uuid(message.get("id")))
         require(message.get("recipient") == target)
-        author = message.get("sender")
+        # SuproWire 3.0 sends as the selected main address, also across workspaces.
+        require(message.get("sender") == main["agent"])
         if remote:
-            # New Cloud conversations use the selected main address. An
-            # earlier client or a retry can still return a private route.
-            require(result.get("source") == main["agent"] and (
-                author == main["agent"] or (own_remote(main, author)
-                and namespace(author) == namespace(target) and author != target)))
-        else:
-            require(author == main["agent"])
+            require(result.get("source") == main["agent"])
         preferences.remember(namespace(target), main["agent"] + "@" + main["pin"])
         return dict(id=message["id"])
     except SendRejected:
@@ -638,23 +627,26 @@ def delivery(reference, mid, remote=None):
 
 def run(args):
     match args:
-        case ["attention", mode] if mode in ("list", "count"):
-            return attention(mode == "list")
-        case ["attention", "open", qid]:
-            return open_question(qid)
+        case ["questions", mode] if mode in ("list", "count"):
+            task = lambda: questions(mode == "list")
+        case ["questions", "open", qid]:
+            task = lambda: open_question(qid)
         case ["activity"]:
-            return activity()
+            task = activity
         case ["status"]:
-            return status()
+            task = status
         case ["directory"]:
-            return directory()
+            task = directory
         case ["contacts", reference]:
-            return dict(contacts=list(contacts(sender(reference))))
+            task = lambda: dict(contacts=list(contacts(sender(reference))))
         case ["send", ref, target, key, *files] if len(files) <= 1:
-            return send(ref, target, key, *files)
+            task = lambda: send(ref, target, key, *files)
         case ["delivery", reference, mid, *targets] if len(targets) <= 1:
-            return delivery(reference, mid, *targets)
-    raise WireError("invalid")
+            task = lambda: delivery(reference, mid, *targets)
+        case _:
+            raise WireError("invalid")
+    gate()
+    return task()
 
 
 if __name__ == "__main__":
