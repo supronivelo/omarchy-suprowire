@@ -169,14 +169,14 @@ Your own addresses use the five states of `suprowire status`.
 | State | Meaning |
 | --- | --- |
 | **Ready** (green) | The chat receives mail now. |
-| **Online** (green) | The computer is connected and the chat is closed. SuproWire can open a closed Codex Desktop chat to answer. Other mail waits until the chat opens. |
+| **Online** (yellow) | The computer is connected and the chat is closed. SuproWire can open a closed Codex Desktop chat to answer. Other mail waits until the chat opens. |
 | **Offline** (gray) | The computer is off or its service is stopped. Mail waits on the server. |
 | **Paused** (gray) | You paused this chat. Mail waits until the pause ends. |
 | **Needs action** (red) | Something blocks delivery. The next step from SuproWire appears under the address. |
 
 For other states, the tooltip also shows SuproWire's next step, such as
-reopening the chat. Team contacts see **Online** or **Offline** for each
-other when both addresses are shared in the same workspace. **Unknown**
+reopening the chat. Team contacts see **Online** (green) or **Offline** for
+each other when both addresses are shared in the same workspace. **Unknown**
 means the status could not be verified. Contacts also see activity when
 the agent shares it with contacts. The server keeps client and local chat
 details out of the contact list. The **›** marker shows who you can message

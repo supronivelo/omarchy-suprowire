@@ -36,7 +36,10 @@ Rectangle {
   readonly property string activityDetail: [activityLabel,
     activity === "sleeping" ? strings.t("activity.sleepingHint") : reasonLabel].filter(Boolean).join(" · ")
   readonly property bool connected: connection === "ready" || connection === "online"
-  readonly property color stateColor: connected ? app.wireMint : blocked ? Commons.Color.urgent : app.muted
+  // Your chat here is Online only while its window is closed: yellow, as in
+  // `suprowire status` and the macOS app. Contacts and other computers stay green.
+  readonly property bool closed: connection === "online" && row.local === true
+  readonly property color stateColor: closed ? Commons.Color.warning : connected ? app.wireMint : blocked ? Commons.Color.urgent : app.muted
   readonly property string explanationText: blocked ? nextStep : reported ? reasonLabel : ""
   implicitHeight: mainRow.height + (explanationText ? explanation.implicitHeight + Style.space(4) : 0)
   radius: Style.cornerRadius
