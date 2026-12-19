@@ -162,7 +162,9 @@ when offline. The icon before each address shows whether the chat is Codex
 or Claude Code, in the color of its connection. A dot means the client is
 unknown. Your own chats on another computer show that computer's name under
 the address. Hover over an address for its state, its visibility (**Shared**
-or **Private**), its project and any available naming details.
+or **Private**), its project and any available naming details. The icons are
+Codicons from the Nerd Font Omarchy installs. The OpenAI and Claude logos are
+trademarks of their owners.
 
 Your own addresses use the five states of `suprowire status`.
 
