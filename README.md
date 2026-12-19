@@ -4,7 +4,7 @@ See which agents are working, idle or waiting for you. Check for problems
 with a chat, open a pending question or send text and a screen region to
 an agent without leaving your app.
 
-<img src="preview.png" width="47%" alt="One pending question above the directory of working, idle and waiting agents"> <img src="docs/send.png" width="49%" alt="A draft from bob/crm/api asking alice/crm/ios to check two alerts">
+<img src="preview.png" width="47%" alt="One open question above the directory of addresses in all five states, with the Codex or Claude icon of each"> <img src="docs/send.png" width="49%" alt="A draft from bob/crm/api asking alice/crm/ios to check two alerts">
 
 [View the panel in a light theme](docs/light.png)
 
