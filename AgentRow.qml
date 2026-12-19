@@ -18,8 +18,11 @@ Rectangle {
   readonly property string kind: entry.kind
   readonly property string computer: Model.clean(row.computer, 64)
   readonly property string detail: [client, project, computer].filter(Boolean).join(" · ")
-  // The workspace heading already names the project, so the row leaves it out.
-  readonly property string label: [client, computer].filter(Boolean).join(" · ")
+  // Codicons in the Nerd Font: the chat's app in place of the status dot.
+  readonly property string clientIcon: row.client === "codex" ? "\uEC81" : row.client === "claude" ? "\uEC82" : ""
+  // The icon names the app and the heading the project. Only another
+  // computer's name is left for the line under the address.
+  readonly property string label: computer
   readonly property string connection: Model.status(row)
   readonly property string diagnostic: Model.statusDetail(row)
   readonly property string nextStep: Model.nextStep(row)
@@ -38,7 +41,7 @@ Rectangle {
   implicitHeight: mainRow.height + (explanationText ? explanation.implicitHeight + Style.space(4) : 0)
   radius: Style.cornerRadius
   Accessible.role: canPick ? Accessible.Button : Accessible.StaticText
-  Accessible.name: [entry.agent, label, strings.t("state." + connection), activityDetail,
+  Accessible.name: [entry.agent, client, computer, strings.t("state." + connection), activityDetail,
     diagnostic ? strings.t("detail." + diagnostic) : "", nextStep].filter(Boolean).join(" · ")
   Accessible.onPressAction: if (canPick) app.begin(entry.agent)
   color: canPick && (hover.hovered || highlighted) ? Style.hoverFillFor(app.ink, app.accent) : "transparent"
@@ -56,7 +59,17 @@ Rectangle {
     Item {
       Layout.preferredWidth: Style.space(18)
       Layout.fillHeight: true
+      // The app's icon takes the dot's state color. Offline icons fade.
+      Plain {
+        visible: !!item.clientIcon
+        anchors.centerIn: parent
+        text: item.clientIcon
+        color: item.stateColor
+        opacity: item.connection === "offline" ? 0.6 : 1
+        font.pixelSize: Style.font.icon
+      }
       Rectangle {
+        visible: !item.clientIcon
         anchors.centerIn: parent
         width: Style.space(8)
         height: width
@@ -66,8 +79,7 @@ Rectangle {
         border.color: item.stateColor
       }
     }
-    // The address, then whether its chat is Codex or Claude Code and, for
-    // your own chat elsewhere, that computer's name.
+    // The address and, for your own chat elsewhere, that computer's name.
     ColumnLayout {
       Layout.fillWidth: true
       Layout.minimumWidth: 0

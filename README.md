@@ -107,7 +107,8 @@ chat.
 
 ## Agent activity
 
-The dot shows the connection. The label describes what the host reports.
+The Codex or Claude icon, or the dot for an unknown client, shows the
+connection. The label describes what the host reports.
 A chat can have an active receiver and still have trouble processing messages.
 
 | Label | Meaning |
@@ -157,10 +158,11 @@ Each workspace shows only groups with addresses. The laptop marks **On this
 computer**, the monitor marks **My other computers** and the person marks
 **Team**. A teammate's address belongs to someone else. Your own addresses
 without a chat on this computer appear under **My other computers**, even
-when offline. A line under each address shows whether the chat is Codex or
-Claude Code and, for your own chats on another computer, that computer's
-name. Hover over an address for its state, its visibility (**Shared** or
-**Private**), its project and any available naming details.
+when offline. The icon before each address shows whether the chat is Codex
+or Claude Code, in the color of its connection. A dot means the client is
+unknown. Your own chats on another computer show that computer's name under
+the address. Hover over an address for its state, its visibility (**Shared**
+or **Private**), its project and any available naming details.
 
 Your own addresses use the five states of `suprowire status`.
 
