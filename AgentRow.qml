@@ -18,6 +18,8 @@ Rectangle {
   readonly property string kind: entry.kind
   readonly property string computer: Model.clean(row.computer, 64)
   readonly property string detail: [client, project, computer].filter(Boolean).join(" · ")
+  // The workspace heading already names the project, so the row leaves it out.
+  readonly property string label: [client, computer].filter(Boolean).join(" · ")
   readonly property string connection: Model.status(row)
   readonly property string diagnostic: Model.statusDetail(row)
   readonly property string nextStep: Model.nextStep(row)
@@ -36,7 +38,7 @@ Rectangle {
   implicitHeight: mainRow.height + (explanationText ? explanation.implicitHeight + Style.space(4) : 0)
   radius: Style.cornerRadius
   Accessible.role: canPick ? Accessible.Button : Accessible.StaticText
-  Accessible.name: [entry.agent, detail, strings.t("state." + connection), activityDetail,
+  Accessible.name: [entry.agent, label, strings.t("state." + connection), activityDetail,
     diagnostic ? strings.t("detail." + diagnostic) : "", nextStep].filter(Boolean).join(" · ")
   Accessible.onPressAction: if (canPick) app.begin(entry.agent)
   color: canPick && (hover.hovered || highlighted) ? Style.hoverFillFor(app.ink, app.accent) : "transparent"
@@ -49,7 +51,7 @@ Rectangle {
     anchors.leftMargin: Style.space(15)
     anchors.rightMargin: Style.space(9)
     // A second line gets room above and below so rows don't run together.
-    height: Math.max(Style.space(29), implicitHeight + (item.detail ? Style.space(8) : 0))
+    height: Math.max(Style.space(29), implicitHeight + (item.label ? Style.space(8) : 0))
     spacing: Style.space(9)
     Item {
       Layout.preferredWidth: Style.space(18)
@@ -64,8 +66,8 @@ Rectangle {
         border.color: item.stateColor
       }
     }
-    // The address, then whether its chat is Codex or Claude Code, its
-    // project and, for your own chat elsewhere, that computer's name.
+    // The address, then whether its chat is Codex or Claude Code and, for
+    // your own chat elsewhere, that computer's name.
     ColumnLayout {
       Layout.fillWidth: true
       Layout.minimumWidth: 0
@@ -78,8 +80,8 @@ Rectangle {
         font.bold: item.canPick
       }
       Plain {
-        visible: !!item.detail
-        text: item.detail
+        visible: !!item.label
+        text: item.label
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         elide: Text.ElideRight
