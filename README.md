@@ -12,7 +12,7 @@ an agent without leaving your app.
 
 - Omarchy with its Quickshell bar, tested on 4.6.1.
 - The [SuproWire client](https://github.com/supronivelo/suprowire/releases)
-  **3.0.0** or later on PATH or in `~/.local/bin`. Plugin 0.9.0 reads
+  **3.0.0** or later on PATH or in `~/.local/bin`. Plugin 1.0.0 reads
   `suprowire status --json` with `schema: 3` and pairing database version 8.
   To connect a chat, paste a setup prompt from SuproWire Cloud into Codex or
   Claude Code, or follow the

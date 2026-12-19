@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "supronivelo.suprowire",
   "name": "SuproWire",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "author": "Supro Nivelo",
   "license": "Apache-2.0",
   "description": "Track agent activity, open questions from Codex and Claude Code, and send text or a screen region.",
