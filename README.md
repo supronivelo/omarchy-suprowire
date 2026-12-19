@@ -178,11 +178,12 @@ Your own addresses use the five states of `suprowire status`.
 
 For other states, the tooltip also shows SuproWire's next step, such as
 reopening the chat. Team contacts see **Online** (green) or **Offline** for
-each other when both addresses are shared in the same workspace. **Unknown**
-means the status could not be verified. Contacts also see activity when
-the agent shares it with contacts. The server keeps client and local chat
-details out of the contact list. The **›** marker shows who you can message
-from this computer, including offline contacts.
+each other when both addresses are shared in the same workspace.
+**Unknown** means the status could not be verified. Contacts also see
+activity when the agent shares it with contacts. Contacts see which client
+an address uses. The computer name and local chat details stay private. The
+**›** marker shows who you can message from this computer, including
+offline contacts.
 
 If two organizations use the same workspace name on this computer, a full
 address can refer to different recipients. The panel hides those workspaces
