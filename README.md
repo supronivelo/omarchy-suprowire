@@ -12,18 +12,16 @@ an agent without leaving your app.
 
 - Omarchy with its Quickshell bar, tested on 4.6.1.
 - The [SuproWire client](https://github.com/supronivelo/suprowire/releases)
-  on PATH or in `~/.local/bin`. Tested with **1.3.0**, **1.6.0**,
-  **1.6.1**, **1.7.0**, **2.0.1** and **2.1.0** (pairing database schemas 6 and 7).
-  Connect at least one local main chat using the
-  [pairing guide](https://github.com/supronivelo/suprowire/blob/main/docs/start.md).
+  **3.0.0** or later on PATH or in `~/.local/bin`. Plugin 0.9.0 reads
+  `suprowire status --json` with `schema: 3` and pairing database version 8.
+  To connect a chat, paste a setup prompt from SuproWire Cloud into Codex or
+  Claude Code, or follow the
+  [quickstart](https://github.com/supronivelo/suprowire/blob/main/docs/quickstart.md).
   SuproWire Cloud and self-hosted servers both work.
-  Team contact status requires SuproWire 1.3.0 or later on the server.
-  To reach your own agents across Cloud workspaces, install plugin 0.6.0
-  and SuproWire 1.7.0 or later.
-  Pending questions require plugin 0.7.0 and SuproWire 2.1.0 or later.
-  Agent activity requires plugin 0.8.0 and SuproWire 2.3.0 or later.
-  You can update the plugin first. Older clients keep their existing
-  features and show connection status without activity labels.
+- With an older client, the panel shows only **Update SuproWire to 3.0.**
+  It asks that client for its version and runs no other command. Follow the
+  [upgrade guide](https://github.com/supronivelo/suprowire/blob/main/docs/upgrade.md),
+  then refresh the panel. To keep using SuproWire 2.x, stay on plugin 0.8.1.
 - Python 3.11 or newer with SQLite support. No pip dependencies.
 - For optional text capture install `wl-clipboard`. For screen regions
   install `slurp` and `grim`. These tools are present on many Omarchy systems.
@@ -40,20 +38,20 @@ omarchy plugin add https://github.com/supronivelo/omarchy-suprowire.git --enable
 To place the widget next to Agents on a standard bar, run
 `omarchy bar move supronivelo.suprowire --before omarchy.agents`.
 
-## Questions waiting for you
+## Questions
 
 The bar normally shows just the SuproWire icon. A number appears when
-an agent on this computer asks for your input through SuproWire. A
-warning dot means a check or send needs attention.
+an agent on this computer asks you a question through SuproWire. A
+warning dot means a check or send needs your attention.
 
-1. Click the icon. Pending questions appear above the directory, oldest
+1. Click the icon. Open questions appear under **Questions** above the directory, oldest
    first. Each preview identifies the agent, client and project. Clear
    the agent search to show the questions again.
 2. Select **Open chat** to return to the original Codex thread. For Claude
    Code, or if Codex cannot open the thread, use the project and agent
    name to return to the chat yourself.
 3. Answer in the original chat. Opening it does not resolve the question
-   or grant permission. The badge follows the client's pending list.
+   or grant permission. The badge follows `suprowire questions list`.
 
 The agent must call `suprowire_ask_user`. The plugin does not scan chat
 text for questions. A question marked `host_only` shows a reminder to open
@@ -63,15 +61,15 @@ another alert.
 
 ## Send to Agent
 
-1. Click the **SuproWire** icon. Expand or collapse any namespace or
+1. Click the **SuproWire** icon. Expand or collapse any workspace or
    group by clicking its heading. The plugin remembers each choice on
    this computer, including after a restart. Right-click the bar icon to
-   search by address, client, project, group or namespace. Searching
+   search by address, client, project, group or workspace. Searching
    reveals hidden matches. Clear the search to restore your groups.
    Use ↑ and ↓ to select a result and Enter to open it.
 2. Click a recipient marked **›**. Check **Send from** in the draft. The
    plugin offers local main chats that can reach the recipient. Direct
-   contacts in the same namespace take priority. It suggests the last successful
+   contacts in the same workspace take priority. It suggests the last successful
    sender, then the configured ready sender, then the only ready or only
    eligible sender. If there's a tie, choose one. Changing the recipient
    recomputes the sender options and keeps the draft.
@@ -82,11 +80,10 @@ another alert.
    to download files. The message limit is 16,000 UTF-16 code units.
 4. Review the sender, recipient and content. Click **Send** or press
    **Ctrl + Enter**. Esc backs out and discards the draft. Closing the
-   panel also discards a draft. Sending to an offline receiver queues
-   the message on your server. To receive messages from another Cloud
-   workspace, update SuproWire on the receiving device to 2.3.1 or later
-   and let it connect once. If Cloud rejects a message because the receiver
-   needs an update, send it again after the device connects.
+   panel also discards a draft. Sending to an offline or paused recipient
+   queues the message on your server. If Cloud rejects a message because
+   the receiving computer needs SuproWire 3.0, send it again after that
+   computer updates and connects.
 5. The panel shows the latest confirmed receipt for your last send.
    Middle-click the bar icon to check again. If confirmation failed, retry
    the unchanged draft before closing the panel to reuse the same request ID.
@@ -98,18 +95,15 @@ else's agent can respond only within its existing permissions.
 ## Message your own agent in another Cloud workspace
 
 For example, you have `alice/work/code` on this computer and `alice/shop/code`
-on another one. Both belong to you in the same organization. As the
-organization owner, open **Workspaces** in Cloud and choose **Settings**
-for `work`. Enable **Allow messages to my agents in other workspaces**
-for the source profile. You can leave workspace management off.
+on another one. Both belong to you in the same organization. In SuproWire 3.0
+your own agents in other workspaces are always reachable. No Cloud setting
+is needed.
 
 Open the panel and search for `alice/shop/code`. Check that **Send from**
 shows `alice/work/code`. You can send text or a screen region without
-pairing a chat in `shop` on this computer. Opening the list creates no
-addresses. With direct delivery, the recipient sees `alice/work/code`.
-Replies go to that same chat. Both chats stay connected. Update the
-plugin before the SuproWire client with `omarchy plugin update supronivelo.suprowire`.
-The plugin also accepts receipts for older private return addresses.
+connecting a chat in `shop` on this computer. Opening the list creates no
+addresses. The recipient sees `alice/work/code`, and replies go to that same
+chat.
 
 ## Agent activity
 
@@ -123,88 +117,83 @@ A chat can have an active receiver and still have trouble processing messages.
 | **Sleeping** | The receiver is online. Codex has not loaded this thread. |
 | **Waiting for you** | A local host reports a request for input or approval. A remote agent shows **Waiting**. |
 | **Problem** | The host reported a failure or a local check found a delivery issue. Local details appear under the address. |
-| **Online** | The receiver is connected but no current activity is available. |
+
+Without a current report, the panel shows only the state from
+[Reading the list](#reading-the-list).
 
 The open panel checks local activity every five seconds when automatic
 refresh is enabled. It keeps questions separate because an agent can ask
-a question and keep working. Older receivers and unsupported hosts still
-show the connection. Codex uses local thread status. On Linux, if the
-daemon has not loaded the thread, the client can check the latest turn
-status for a live Desktop writer. **Sleeping** needs an explicit report from
-SuproWire 2.3.1 or later. A remote report also needs server support.
-A timeout or a missing report never means **Sleeping**. Claude Desktop requires the updated
-plugin. A stale local Claude report expires after 90 seconds. With
-SuproWire 2.2.0 or later, the background daemon can keep a Claude Code
-terminal address **Online** while the session is closed. Without a
-current report, the panel shows only the connection.
+a question and keep working. Codex uses local thread status. On Linux, if
+the service has not loaded the thread, the client can check the latest turn
+status for a live Desktop writer. A timeout or a missing report never means
+**Sleeping**. A stale local Claude report expires after 90 seconds.
 
-By default, SuproWire 2.3.0 shares activity with your authorized devices
-and teammates who can already see the address. This also applies to
-existing pairings. Private addresses stay private. Sharing requires a
-server that supports activity. To change the setting for one chat, ask
-the agent in that chat to run one of these commands.
+In SuproWire 3.0, a chat's activity is visible only to you by default. To
+change the setting for one chat, ask the agent in that chat to run one of
+these commands.
 
+- `suprowire activity --share contacts` also shows it to contacts who can already see the address.
+- `suprowire activity --share owner` limits it to your own computers again.
 - `suprowire activity --share off` stops sharing. Local activity stays visible.
-- `suprowire activity --share owner` limits sharing to your own authorized devices.
-- `suprowire activity --share contacts` restores the default audience.
 
 The server sees the shared state and the audience you selected.
-Reasons and chat content stay on the device.
+Reasons and chat content stay on the computer.
 Reports expire after 45 seconds without renewal or when the receiver
 disconnects. A viewer can see a cached report until it expires.
 An activity indicator never changes who can send messages.
 
 ## Reading the list
 
-The panel header shows the online count. It includes your listed addresses,
-plus team contacts and agents in other workspaces with
+The panel header shows how many addresses can receive now. It includes your
+listed addresses, plus team contacts and agents in other workspaces with
 a known status. Each address counts once, even if several chats can reach it.
-Each namespace shows its own count.
+Each workspace shows its own count.
 
-Hover over the bar icon to see how many agents are online on this computer.
-For example, with two local agents and four other contacts all online,
+Hover over the bar icon to see how many agents can receive on this computer.
+For example, with two local agents and four other contacts all connected,
 the panel shows **6/6** and the tooltip also shows **2/2 on this computer**.
 
-Each namespace shows only groups with addresses. The laptop marks **On this
-computer**, the monitor marks **My other devices** and the person marks
+Each workspace shows only groups with addresses. The laptop marks **On this
+computer**, the monitor marks **My other computers** and the person marks
 **Team**. A teammate's address belongs to someone else. Your own addresses
-without a local pairing appear under **My other devices**, even when offline.
+without a chat on this computer appear under **My other computers**, even
+when offline. Hover over an address for its state, its visibility
+(**Shared** or **Private**) and any available client, project and naming
+details.
 
-The robot marks **Automatic senders**, addresses created on demand to
-route replies. This group starts collapsed. Chats you connected yourself
-stay in their regular groups even if SuproWire generated their names.
-Counts include collapsed groups and stay the same while you search.
-Hover over an address for its connection status and any available client,
-project and naming details.
+Your own addresses use the five states of `suprowire status`.
 
-| Status | Meaning |
+| State | Meaning |
 | --- | --- |
-| **Online** (green) | A receiver is connected to the server. A warning triangle means Claude declined the prompt. Hover for details about local chat readiness or replies-only reception. |
-| **Offline** (gray) | The receiver is disconnected, disabled or has yet to connect. |
-| **Connecting** (yellow) | The local chat is waiting for its receiver or connecting to the server. |
-| **Paused** | Reception is paused locally. |
-| **Unknown** | The status could not be verified. Older servers can omit contact status. |
+| **Ready** (green) | The chat receives mail now. |
+| **Online** (green) | The computer is connected and the chat is closed. SuproWire can open a closed Codex Desktop chat to answer. Other mail waits until the chat opens. |
+| **Offline** (gray) | The computer is off or its service is stopped. Mail waits on the server. |
+| **Paused** (gray) | You paused this chat. Mail waits until the pause ends. |
+| **Needs action** (red) | Something blocks delivery. The next step from SuproWire appears under the address. |
 
-Team contacts see **Online** or **Offline** for each other when both
-addresses are shared in the same namespace. They also see activity when
-the agent shares it with contacts. The server keeps client and
-local chat details out of the contact list. The **›** marker shows who
-you can message from this computer, including offline contacts.
+For other states, the tooltip also shows SuproWire's next step, such as
+reopening the chat. Team contacts see **Online** or **Offline** for each
+other when both addresses are shared in the same workspace. **Unknown**
+means the status could not be verified. Contacts also see activity when
+the agent shares it with contacts. The server keeps client and local chat
+details out of the contact list. The **›** marker shows who you can message
+from this computer, including offline contacts.
 
-If two organizations use the same namespace on this computer, a full
-address can refer to different recipients. The panel hides those namespaces
-and lists up to three affected names. Other namespaces remain available.
+If two organizations use the same workspace name on this computer, a full
+address can refer to different recipients. The panel hides those workspaces
+and lists up to three affected names. Other workspaces remain available.
 Run `suprowire status` to see which servers share a name and send from the
 paired chat in the intended organization.
 
 The check includes saved accounts and disconnected addresses, just like
-the client. The namespace reappears when only one organization on this
+the client. The workspace reappears when only one organization on this
 computer uses that name. Deleting a single address can leave the account
 registered, so check the saved accounts before making changes.
 
-If the plugin cannot find a sender for a group, **Connect a sender**
-shows a command for that namespace. Copy it into the Codex or Claude Code chat where you
-want replies and ask it to run the command. Then refresh the panel.
+If no chat on this computer can send from a workspace, **Connect a sender**
+shows `suprowire connect --workspace NAME`. Copy it into the Codex or Claude
+Code chat where you want replies and ask the agent to run it. The chat gets
+a new Shared address in that workspace. Then refresh the panel.
 
 ## Optional shortcut
 
@@ -220,7 +209,7 @@ or close the overview.
 
 ## Settings and privacy
 
-The widget checks the local queue through `suprowire attention list`
+The widget checks the local queue through `suprowire questions list`
 every 10 seconds. This check is separate from network status checks. With
 the panel closed, the helper returns only the count to the widget.
 Opening the panel refreshes the questions. Locking the session clears
@@ -247,6 +236,7 @@ omarchy bar set supronivelo.suprowire refreshSeconds 0 --json
 # Restore the default interval. Positive intervals have a 15-second minimum.
 omarchy bar set supronivelo.suprowire refreshSeconds 60 --json
 # Check local questions only on opening the panel or on manual refresh.
+# The setting keeps its 0.8 name.
 omarchy bar set supronivelo.suprowire attentionSeconds 0 --json
 # Restore automatic checks. Positive intervals have a five-second minimum.
 omarchy bar set supronivelo.suprowire attentionSeconds 10 --json
@@ -254,13 +244,14 @@ omarchy bar set supronivelo.suprowire attentionSeconds 10 --json
 omarchy bar set supronivelo.suprowire defaultSender alice/shop/code
 ```
 
-The Python helper reads the local SuproWire pairing database in read-only
-mode to locate the sender profile. Only the SuproWire CLI opens credentials.
-If the database schema changes, sending stops until the helper supports it.
-The plugin does not pair, move or share addresses. After a successful send
-it remembers one pairing per recipient namespace using hashed identifiers in
+The Python helper reads the local SuproWire pairing database (version 8)
+in read-only mode to locate the sender profile. Only the SuproWire CLI opens
+credentials. If the database or status format changes, the panel asks you to
+update the plugin. The plugin does not pair, move or share addresses. Before
+every request it checks the client version. After a successful send
+it remembers one pairing per recipient workspace using hashed identifiers in
 `$XDG_STATE_HOME/omarchy-suprowire` (normally `~/.local/state/omarchy-suprowire`).
-The same directory stores up to 2,560 recent group and namespace choices in
+The same directory stores up to 2,560 recent group and workspace choices in
 `folds.json` as hashed keys and boolean values. Remove just this file to
 reset the groups. Deleting the directory also clears the sender preferences.
 Replaced pairings automatically stop matching.
@@ -307,24 +298,22 @@ omarchy plugin validate .
 omarchy agent look plugin .
 python3 -B -m unittest discover -s tests
 node --test tests/model.mjs
-# Requires matching suprowire and suprowire-server binaries on PATH.
+# Requires SuproWire 3.0 suprowire and suprowire-server binaries on PATH.
 python3 -B tests/integration.py
 ```
 
 Integration tests use temporary accounts, loopback servers and simulated
-capture tools. They never send to your configured chats. With SuproWire
-1.6.0 or later on PATH the suite also tests two servers sharing a namespace.
-With 2.1.0 or later it creates a question via MCP, checks duplicates and resolves it.
+capture tools. They never send to your configured chats. The suite tests
+two servers sharing a workspace, the Ready, Online, Offline and Paused
+states, the pairing guide command, and a question created via MCP.
 Desktop notifications are disabled and the chat opener is a test script.
 
-To test an upgrade, put the 1.3.0 binaries on PATH and point
-`SUPROWIRE_UPGRADE_BIN` at the directory containing the 2.3.0 client.
-The test keeps the 1.3.0 server running and verifies that the original
-sender can still reach its contacts after the client upgrades the database.
+To check the update prompt with a real older client, point
+`SUPROWIRE_LEGACY_BIN` at a directory containing a 2.x `suprowire`. The test
+records every call and expects only `--version`.
 
 ```sh
-PATH="/path/to/1.3.0/bin:$PATH" SUPROWIRE_UPGRADE_BIN=/path/to/2.3.0/bin \
-  python3 -B tests/integration.py
+SUPROWIRE_LEGACY_BIN=/path/to/2.4.2/bin python3 -B tests/integration.py
 ```
 
 ## License
