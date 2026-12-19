@@ -157,10 +157,10 @@ Each workspace shows only groups with addresses. The laptop marks **On this
 computer**, the monitor marks **My other computers** and the person marks
 **Team**. A teammate's address belongs to someone else. Your own addresses
 without a chat on this computer appear under **My other computers**, even
-when offline. Each row shows whether the chat is Codex or Claude Code, and
-for your own chats on another computer, that computer's name. Hover over an
-address for its state, its visibility (**Shared** or **Private**) and any
-available project and naming details.
+when offline. A line under each address shows whether the chat is Codex or
+Claude Code, its project and, for your own chats on another computer, that
+computer's name. Hover over an address for its state, its visibility
+(**Shared** or **Private**) and any available naming details.
 
 Your own addresses use the five states of `suprowire status`.
 

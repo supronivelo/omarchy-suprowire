@@ -36,7 +36,7 @@ Rectangle {
   implicitHeight: mainRow.height + (explanationText ? explanation.implicitHeight + Style.space(4) : 0)
   radius: Style.cornerRadius
   Accessible.role: canPick ? Accessible.Button : Accessible.StaticText
-  Accessible.name: [entry.agent, strings.t("state." + connection), activityDetail,
+  Accessible.name: [entry.agent, detail, strings.t("state." + connection), activityDetail,
     diagnostic ? strings.t("detail." + diagnostic) : "", nextStep].filter(Boolean).join(" · ")
   Accessible.onPressAction: if (canPick) app.begin(entry.agent)
   color: canPick && (hover.hovered || highlighted) ? Style.hoverFillFor(app.ink, app.accent) : "transparent"
@@ -48,7 +48,8 @@ Rectangle {
     anchors.top: parent.top
     anchors.leftMargin: Style.space(15)
     anchors.rightMargin: Style.space(9)
-    height: Math.max(Style.space(29), implicitHeight)
+    // A second line gets room above and below so rows don't run together.
+    height: Math.max(Style.space(29), implicitHeight + (item.detail ? Style.space(8) : 0))
     spacing: Style.space(9)
     Item {
       Layout.preferredWidth: Style.space(18)
@@ -63,12 +64,28 @@ Rectangle {
         border.color: item.stateColor
       }
     }
-    Plain {
-      text: item.entry.agent
+    // The address, then whether its chat is Codex or Claude Code, its
+    // project and, for your own chat elsewhere, that computer's name.
+    ColumnLayout {
       Layout.fillWidth: true
       Layout.minimumWidth: 0
-      elide: Text.ElideMiddle
-      font.bold: item.canPick
+      spacing: 0
+      Plain {
+        text: item.entry.agent
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        elide: Text.ElideMiddle
+        font.bold: item.canPick
+      }
+      Plain {
+        visible: !!item.detail
+        text: item.detail
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        elide: Text.ElideRight
+        color: item.app.muted
+        font.pixelSize: Style.font.bodySmall
+      }
     }
     ActivityBadge {
       visible: item.reported
