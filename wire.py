@@ -369,8 +369,9 @@ def snapshot(origins=None, reports=None):
         computer = row.get("computer")
         if not local and isinstance(computer, str) and (computer := display_text(computer)[:64]):
             item["computer"] = computer
-        # SuproWire 3.0.0 omits activity_ttl here. Without a lifetime the row
-        # shows only its state, unless a contact lookup reports the activity.
+        # A chat on another computer reports its activity with a lifetime.
+        # Without one the row shows only its state, unless a contact lookup
+        # reports the activity.
         if not local and reports is not None and (report := shared(row)):
             reports[agent] = report
         agents.append(item)

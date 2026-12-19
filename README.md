@@ -171,7 +171,7 @@ Your own addresses use the five states of `suprowire status`.
 | State | Meaning |
 | --- | --- |
 | **Ready** (green) | The chat receives mail now. |
-| **Online** (yellow) | The computer is connected and the chat is closed. SuproWire can open a closed Codex Desktop chat to answer. Other mail waits until the chat opens. |
+| **Online (chat closed)** (yellow) | The computer is connected and the chat is closed. SuproWire can open a closed Codex Desktop chat to answer. Other mail waits until the chat opens. |
 | **Offline** (gray) | The computer is off or its service is stopped. Mail waits on the server. |
 | **Paused** (gray) | You paused this chat. Mail waits until the pause ends. |
 | **Needs action** (red) | Something blocks delivery. The next step from SuproWire appears under the address. |

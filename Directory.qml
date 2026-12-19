@@ -15,7 +15,7 @@ Column {
   property var edits: ({})
   readonly property var labels: ({
     local: strings.t("agent.local"), other: strings.t("group.other"),
-    team: strings.t("group.team"), automatic: strings.t("automaticSenders")
+    team: strings.t("group.team")
   })
   readonly property string query: search.text.trim()
   readonly property var listing: Model.listing(app.book.groups, query, folded, labels)
@@ -226,9 +226,8 @@ Column {
               color: groupHeading.section ? "transparent" : Qt.alpha(directory.app.ink, 0.17)
             }
             Plain {
-              visible: !groupHeading.section || groupHeading.section === "automatic"
-              text: groupHeading.section ? I18n.formatNumber(cell.modelData.total)
-                : directory.app.formatRatio(cell.modelData.online, cell.modelData.total)
+              visible: !groupHeading.section
+              text: directory.app.formatRatio(cell.modelData.online, cell.modelData.total)
               color: directory.app.muted
               font.pixelSize: Style.font.bodySmall
             }

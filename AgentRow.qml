@@ -30,7 +30,10 @@ Rectangle {
   readonly property string visibility: Model.visibility(row)
   readonly property string activity: Model.activity(row)
   readonly property string reason: Model.activityReason(row)
+  // A closed chat here keeps its state over Idle or Sleeping, as in the macOS app.
   readonly property bool reported: activity !== "" && activity !== "unknown"
+    && !(closed && (activity === "idle" || activity === "sleeping"))
+  readonly property string stateLabel: strings.t(closed ? "state.closed" : "state." + connection)
   readonly property string activityLabel: activity ? strings.t(Model.activityKey(row)) : ""
   readonly property string reasonLabel: reason ? strings.t("reason." + reason) : ""
   readonly property string activityDetail: [activityLabel,
@@ -44,7 +47,7 @@ Rectangle {
   implicitHeight: mainRow.height + (explanationText ? explanation.implicitHeight + Style.space(4) : 0)
   radius: Style.cornerRadius
   Accessible.role: canPick ? Accessible.Button : Accessible.StaticText
-  Accessible.name: [entry.agent, client, computer, strings.t("state." + connection), activityDetail,
+  Accessible.name: [entry.agent, client, computer, stateLabel, reported ? activityDetail : "",
     diagnostic ? strings.t("detail." + diagnostic) : "", nextStep].filter(Boolean).join(" · ")
   Accessible.onPressAction: if (canPick) app.begin(entry.agent)
   color: canPick && (hover.hovered || highlighted) ? Style.hoverFillFor(app.ink, app.accent) : "transparent"
@@ -115,7 +118,7 @@ Rectangle {
       visible: !item.reported
       Layout.maximumWidth: mainRow.width * 0.48
       font.pixelSize: Style.font.bodySmall
-      text: item.strings.t("state." + item.connection)
+      text: item.stateLabel
       color: item.connected ? item.app.muted : item.stateColor
     }
     Plain {
@@ -149,7 +152,7 @@ Rectangle {
       text: item.entry.agent
         + "\n" + item.strings.t(item.kind === "other" && item.connected
           ? "agent.elsewhere" : "agent." + item.kind)
-        + " · " + item.strings.t("state." + item.connection)
+        + " · " + item.stateLabel
         + (item.activityDetail ? "\n" + item.activityDetail : "")
         + (item.row.remote ? "\n" + item.strings.t("otherWorkspace") : "")
         + (item.visibility ? "\n" + item.strings.t("visibility." + item.visibility) : "")

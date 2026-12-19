@@ -236,7 +236,7 @@ print("suprowire {version}")
         self.assertNotIn("Bob's PC", str(data))
 
     def test_directory_checks_presence_scope_lifetime_and_excludes_private_details(self):
-        # SuproWire 3.0.0 lists activity for a chat on another computer without its lifetime.
+        # A chat on another computer can list activity without its lifetime.
         mac = dict(agent="alice/shop/mac", state="online", client="codex", activity="working")
         # A lifetime, if the client provides one, lets the row show the report.
         remote = dict(mac, agent="alice/shop/lab", activity_ttl=33, activity_reason="private")

@@ -250,9 +250,9 @@ function listing(groups, query, folded, labels) {
   const result = []
   const q = query.trim().toLowerCase()
   for (const group of groups) {
-    const sections = {local:[], other:[], team:[], automatic:[]}
+    const sections = {local:[], other:[], team:[]}
     for (const person of group.people) {
-      const section = person.row.creation_type === "automatic" ? "automatic" : person.kind
+      const section = person.kind
       if (!q || person.search.includes(q) || (labels && labels[section].toLowerCase().includes(q)))
         sections[section].push(person)
     }
@@ -266,7 +266,7 @@ function listing(groups, query, folded, labels) {
       const people = sections[section]
       if (!people.length) continue
       const foldKey = section + "/" + ns
-      const hidden = !q && (typeof folded[foldKey] === "boolean" ? folded[foldKey] : section === "automatic")
+      const hidden = !q && folded[foldKey] === true
       result.push({header:true, section, ns, foldKey, total:people.length, collapsed:hidden})
       if (!hidden) for (const person of people) result.push(person)
     }

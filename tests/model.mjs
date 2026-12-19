@@ -275,7 +275,7 @@ test("icons distinguish this computer, other addresses of the same owner and tea
   assert.equal(model.agentKind(multi.entries[elsewhere]), "other")
 })
 
-test("each namespace groups addresses by role, with automatic origins counted only once", () => {
+test("each namespace groups addresses by role, automatic origins included", () => {
   const mac = "alice/shop/mac"
   const reply = {...local("alice/shop/return"), creation_type:"automatic", state:"online", sender:false}
   const book = model.directory([reply, code, qa], {[ref(code)]:[peer, mac, qa.agent, reply.agent]},
@@ -283,16 +283,15 @@ test("each namespace groups addresses by role, with automatic origins counted on
   const rows = model.listing(book.groups, "", {})
   assert.deepEqual(Array.from(rows.slice(1), r => r.header
     ? [r.ns, r.section, r.foldKey, r.total, r.collapsed] : r.agent), [
-    ["shop", "local", "local/shop", 2, false], code.agent, qa.agent,
+    ["shop", "local", "local/shop", 3, false], reply.agent, code.agent, qa.agent,
     ["shop", "other", "other/shop", 1, false], mac,
-    ["shop", "team", "team/shop", 1, false], peer,
-    ["shop", "automatic", "automatic/shop", 1, true]
+    ["shop", "team", "team/shop", 1, false], peer
   ])
   assert.deepEqual([rows[0].online, rows[0].total], [4, 5])
   assert.equal(model.agentKind(book.entries[reply.agent]), "local")
-  const folded = {"local/shop":true, "other/shop":true, "automatic/shop":false}
-  assert.deepEqual(addresses(model.listing(book.groups, "", folded)), [peer, reply.agent])
-  assert.deepEqual(addresses(model.listing(book.groups, "", {...folded, "team/shop":true})), [reply.agent])
+  const folded = {"local/shop":true, "other/shop":true}
+  assert.deepEqual(addresses(model.listing(book.groups, "", folded)), [peer])
+  assert.deepEqual(addresses(model.listing(book.groups, "", {...folded, "team/shop":true})), [])
 })
 
 test("section folds are scoped to a namespace and search temporarily reveals offline teammates", () => {
@@ -318,16 +317,15 @@ test("section folds are scoped to a namespace and search temporarily reveals off
   assert.deepEqual(addresses(model.listing(book.groups, "", {...folded, constructor:true})), [peer])
 })
 
-test("localized section names reveal all matching agents, including automatic senders", () => {
+test("localized section names reveal all matching agents", () => {
   const mac = "alice/shop/mac"
-  const reply = {...qa, creation_type:"automatic"}
-  const book = model.directory([code, reply], {[ref(code)]:[peer, mac]})
-  const labels = {local:"Na tomto počítači", other:"Moje další zařízení", team:"Tým", automatic:"Automatičtí odesílatelé"}
+  const book = model.directory([code, qa], {[ref(code)]:[peer, mac]})
+  const labels = {local:"Na tomto počítači", other:"Moje další počítače", team:"Tým"}
   const search = q => addresses(model.listing(book.groups, q, {shop:true}, labels))
-  assert.deepEqual(search("POČÍTAČ"), [code.agent])
+  assert.deepEqual(search("TOMTO"), [code.agent, qa.agent])
+  assert.deepEqual(search("počítač"), [code.agent, qa.agent, mac])
   assert.deepEqual(search("další"), [mac])
   assert.deepEqual(search("tým"), [peer])
-  assert.deepEqual(search("odesílatelé"), [reply.agent])
   assert.deepEqual(search("bob/api"), [peer])
 })
 
@@ -368,7 +366,7 @@ test("a local question check cannot start a directory refresh or a second notifi
   assert.doesNotMatch(queue, /notify-send|app\.refresh|"directory"|openUrlExternally|execDetached|"resolve"/i)
 })
 
-test("a Cloud contact appears beside collapsed automatic addresses and needs no pairing", () => {
+test("a Cloud contact appears beside an automatic address and needs no pairing", () => {
   const target = "alice/lab/code"
   const reply = {agent:"alice/lab/code-1234567890", creation_type:"automatic", state:"online"}
   const agents = [code, qa, reply]
@@ -381,12 +379,11 @@ test("a Cloud contact appears beside collapsed automatic addresses and needs no 
   assert.deepEqual(Array.from(book.entries[target].sources), [code.agent, qa.agent])
   assert.equal(model.suggest(agents, book.entries[target].sources, ref(qa), ""), qa.agent)
   const rows = model.listing(book.groups, "", {}).filter(r => r.ns === "lab")
-  assert.equal(rows.length, 4)
   assert.deepEqual([rows[0].online, rows[0].total], [2,2])
-  assert.equal(rows[1].section, "other")
-  assert.equal(rows[2].agent, target)
-  assert.ok(rows[3].section === "automatic" && rows[3].collapsed)
-  assert.deepEqual(addresses(model.listing(book.groups, target, {lab:true})), [target, reply.agent])
+  assert.ok(rows[1].section === "other" && !rows[1].collapsed)
+  assert.deepEqual(addresses(rows).sort(), [reply.agent, target].sort())
+  assert.deepEqual(Array.from(book.entries[reply.agent].sources), [])
+  assert.deepEqual(addresses(model.listing(book.groups, target, {lab:true})).sort(), [reply.agent, target].sort())
   const offline = model.directory([code], {}, {[target]:"offline"}, {[ref(code)]:[target]})
   assert.equal(model.listing(offline.groups, "", {}).at(-1).agent, target)
   assert.equal(model.directory(agents, {}, {[target]:"online"}).entries[target], undefined)
@@ -519,23 +516,17 @@ test("the directory shows the full address even with a single owner and repeated
   assert.match(read("AgentRow.qml"), /^\s*text: item\.entry\.agent$/m)
 })
 
-test("only automatic origins fold by default, independently per namespace, and search reveals them", () => {
+test("no section folds by default, an automatic origin keeps its role and search reveals folded rows", () => {
   const hidden = {agent:"alice/shop/renamed", creation_type:"automatic", state:"online"}
-  const other = {agent:"alice/renamed", creation_type:"automatic", state:"online"}
   const named = {agent:"alice/shop/codex-0123456789", creation_type:"generated", state:"online"}
-  const book = model.directory([hidden, named, {...code, creation_type:"manual"}, other], {[ref(code)]:[hidden.agent]})
+  const book = model.directory([hidden, named, {...code, creation_type:"manual"}], {[ref(code)]:[hidden.agent]})
   const rows = model.listing(book.groups, "", {})
-  assert.deepEqual(addresses(rows), [code.agent, named.agent])
+  assert.deepEqual(addresses(rows).sort(), [code.agent, hidden.agent, named.agent].sort())
   assert.deepEqual([rows[0].online, rows[0].total], [3,3])
-  const header = rows.find(r => r.section === "automatic")
-  assert.equal(header.total, 1)
-  const unfolded = {[header.foldKey]:false}
-  const open = model.listing(book.groups, "", unfolded)
-  assert.deepEqual(Array.from(open.find(r => r.agent === hidden.agent).sources), [code.agent])
-  assert.equal(open.some(r => r.agent === other.agent), false)
-  assert.equal(model.listing(book.groups, "", {...unfolded, shop:true}).some(r => r.agent), false)
+  assert.ok(rows.filter(r => r.section).every(r => !r.collapsed))
+  assert.deepEqual(Array.from(rows.find(r => r.agent === hidden.agent).sources), [code.agent])
   const folded = {shop:true}
-  assert.equal(model.listing(book.groups, "renamed", folded).filter(r => r.agent).length, 2)
+  assert.equal(model.listing(book.groups, "renamed", folded).filter(r => r.agent).length, 1)
   assert.equal(model.listing(book.groups, "", folded).some(r => r.agent), false)
 })
 
